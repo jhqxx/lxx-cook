@@ -5,4 +5,4 @@
 | 产品需求 | 诸小亮 | [PRD.md](./PRD.md) v0.1，待评审 |
 | 架构设计 | 诸小构 | [ARCHITECTURE.md](./ARCHITECTURE.md) v0.1，待评审 |
 | 接口契约 | 诸小域 | 待建 |
-| 验收清单 | 诸小白 / 诸小黑 | 待建 |
+| 验收清单 | 诸小白 / 诸小黑 | [TEST-CASES.md](./TEST-CASES.md) v0.1，黑盒用例 77 条，待执行 |

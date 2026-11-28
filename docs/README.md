@@ -4,6 +4,6 @@
 |---|---|---|
 | 产品需求 | 诸小亮 | [PRD.md](./PRD.md) v0.1，待评审 |
 | 架构设计 | 诸小构 | [ARCHITECTURE.md](./ARCHITECTURE.md) v0.1，待评审 |
-| 接口契约 | 诸小域 | 待建 |
-| 验收清单 | 诸小白 / 诸小黑 | [TEST-CASES.md](./TEST-CASES.md) v0.1，黑盒用例 77 条，待执行 |
+| 接口契约 | 诸小域 | [API.md](./API.md) + [../contracts/openapi.yaml](../contracts/openapi.yaml) v0.1 |
+| 验收清单 | 诸小白 / 诸小黑 | [TEST-CASES.md](./TEST-CASES.md) 黑盒 77 条；[TEST-STRATEGY.md](./TEST-STRATEGY.md) 白盒策略 |
 | 运维手册 | 诸小运 | [RUNBOOK.md](./RUNBOOK.md) v0.1，待评审 |

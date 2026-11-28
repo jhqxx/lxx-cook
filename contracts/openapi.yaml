@@ -1,0 +1,1675 @@
+openapi: 3.1.0
+info:
+  title: 李笑笑厨房 API
+  version: 0.1.0
+  summary: 冰箱库存、菜谱推荐、菜单与扣减的 REST 契约
+  description: |
+    v0.1 契约。服务端是库存数量、临期状态、推荐顺序、菜单完成度与扣减结果的唯一权威。
+    所有业务端点位于 `/api/v1` 下；`/health` 是系统端点，不带版本前缀。
+    v0.1 无鉴权，服务默认只监听 `127.0.0.1:3000`。
+
+    通用语义：
+    - 成功：单资源返回对象，列表返回 `{ items, total }`，创建返回 201，删除返回 204。
+    - 失败：统一返回 `{ error: { code, message, details?, requestId } }`，不使用 200 包裹业务错误。
+    - 日期：`YYYY-MM-DD`；时间戳：RFC3339 且带 `+08:00` 偏移；「今天」由服务端按 `Asia/Shanghai` 计算。
+    - PATCH：缺省字段不修改；显式 `null` 只清空可空字段；未知字段返回 400 `VALIDATION_FAILED`。
+    - 列表：默认返回全部匹配项；`limit` 可选，最大 200；v0.1 不做游标分页。
+    - 追踪：所有响应带 `X-Request-Id`；错误体中的 `requestId` 与响应头一致。
+  contact:
+    name: 诸小域
+  license:
+    name: Proprietary
+servers:
+  - url: http://127.0.0.1:3000
+    description: 本机单进程（API 与静态前端同源）
+security: []
+tags:
+  - name: system
+    description: 存活与依赖检查
+  - name: catalog
+    description: 食材目录
+  - name: inventory
+    description: 冰箱库存
+  - name: recipe
+    description: 菜谱库
+  - name: recommendation
+    description: 按现有食材推荐
+  - name: menu
+    description: 菜单与菜单项
+  - name: deduction
+    description: 扣减预览、确认与撤销
+
+x-error-catalog:
+  VALIDATION_FAILED:
+    http: 400
+    details: '{ fields: [{ path, rule }] }'
+  IMMUTABLE_FIELD:
+    http: 400
+    details: '{ field }'
+  CUSTOM_ITEM_NOT_DEDUCTIBLE:
+    http: 400
+    details: '{ menuItemId }'
+  INGREDIENT_NOT_FOUND:
+    http: 404
+    details: '{ id }'
+  INVENTORY_ITEM_NOT_FOUND:
+    http: 404
+    details: '{ id }'
+  RECIPE_NOT_FOUND:
+    http: 404
+    details: '{ id }'
+  MENU_ITEM_NOT_FOUND:
+    http: 404
+    details: '{ id }'
+  INGREDIENT_TERM_CONFLICT:
+    http: 409
+    details: '{ term, ingredientId }'
+  INVENTORY_ITEM_EXISTS:
+    http: 409
+    details: '{ inventoryItemId }'
+  MENU_ITEM_DUPLICATE:
+    http: 409
+    details: '{ menuItemId }'
+  MENU_ITEM_DONE:
+    http: 409
+    details: '{ menuItemId, status }'
+  STALE_WRITE:
+    http: 409
+    details: '{ currentUpdatedAt }'
+  DEDUCTION_OVERRIDE_INVALID:
+    http: 422
+    details: '{ ingredientId, reason }'
+  RATE_LIMITED:
+    http: 429
+    details: '{ retryAfterSeconds }'
+    note: 预留；远程部署时由网关返回
+  INTERNAL_ERROR:
+    http: 500
+    details: '{ requestId }'
+  DB_BUSY:
+    http: 503
+    details: '{ retryAfterSeconds }'
+    retryable: true
+
+paths:
+  /health:
+    get:
+      tags: [system]
+      operationId: getHealth
+      summary: 存活与依赖检查
+      description: 不返回业务数据；数据库不可用时返回 503 且 `status=degraded`、`db=error`。
+      x-idempotency:
+        strategy: safe
+        sideEffects: none
+      x-transaction-boundary: 只读探测，不写库。
+      x-error-codes: []
+      responses:
+        '200':
+          description: 服务与数据库均正常
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+        '503':
+          description: 服务降级或数据库不可用
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+
+  /ingredients:
+    get:
+      tags: [catalog]
+      operationId: listIngredients
+      summary: 食材选择器/搜索
+      description: 按名称或别名做展示用模糊匹配；`q` 为空时返回全部。匹配口径与推荐不同，推荐禁止子串匹配。
+      x-idempotency:
+        strategy: safe
+        sideEffects: none
+      x-transaction-boundary: 只读查询，使用一致性读快照。
+      x-error-codes: [VALIDATION_FAILED, INTERNAL_ERROR]
+      parameters:
+        - name: q
+          in: query
+          required: false
+          description: 名称或别名包含匹配，去首尾空格
+          schema:
+            type: string
+            maxLength: 20
+        - name: category
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/IngredientCategory'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: 食材列表
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IngredientListResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+    post:
+      tags: [catalog]
+      operationId: createIngredient
+      summary: 新建自定义食材
+      description: |
+        只支持创建自定义食材；内置食材只读，v0.1 不提供改/删。
+        名称与别名归一后全库唯一（NFKC、去首尾空格、英文小写）。
+      x-idempotency:
+        strategy: natural-key
+        key: [name, aliases]
+        repeatedResult: 409 `INGREDIENT_TERM_CONFLICT`，`details.ingredientId` 指向冲突食材；不产生第二条。
+      x-transaction-boundary: 单个写事务，写入 `ingredient` 与全部 `ingredient_term`。
+      x-error-codes: [VALIDATION_FAILED, INGREDIENT_TERM_CONFLICT, INTERNAL_ERROR]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateIngredientRequest'
+      responses:
+        '201':
+          description: 创建成功
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IngredientView'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /ingredients/{id}:
+    get:
+      tags: [catalog]
+      operationId: getIngredient
+      summary: 食材详情
+      x-idempotency:
+        strategy: safe
+        sideEffects: none
+      x-transaction-boundary: 只读查询。
+      x-error-codes: [INGREDIENT_NOT_FOUND, INTERNAL_ERROR]
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: 食材详情
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IngredientView'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /inventory:
+    get:
+      tags: [inventory]
+      operationId: listInventory
+      summary: 在库列表
+      description: |
+        只返回 `quantity > 0` 的条目。默认顺序由服务端固定：`expired → soon → fresh → none`，
+        同组按 `addedOn` 倒序。`totalInStock` 是未过滤的在库条数，`filteredCount` 是当前结果数。
+      x-idempotency:
+        strategy: safe
+        sideEffects: none
+      x-transaction-boundary: 只读查询，使用一致性读快照。
+      x-error-codes: [VALIDATION_FAILED, INTERNAL_ERROR]
+      parameters:
+        - name: q
+          in: query
+          required: false
+          description: 名称或别名包含匹配
+          schema:
+            type: string
+            maxLength: 20
+        - name: category
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/IngredientCategory'
+        - name: location
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/Location'
+        - name: expiryStatus
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/ExpiryStatus'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: 在库列表
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InventoryListResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+    post:
+      tags: [inventory]
+      operationId: createInventoryItem
+      summary: 新增库存条目
+      description: |
+        `quantity` 必须大于 0；数量归零只通过 PATCH。`addedOn` 默认今天且不得晚于今天；
+        `expiresOn` 不得早于 `addedOn`。一种食材最多一条在库记录。
+      x-idempotency:
+        strategy: natural-key
+        key: [ingredientId]
+        repeatedResult: |
+          已有在库条目时 409 `INVENTORY_ITEM_EXISTS`，`details.inventoryItemId` 指向既有条目；
+          命中已耗尽的历史行时复用该行并返回 201，不产生第二条。
+      x-transaction-boundary: 单个写事务，插入或复用库存行并更新耗尽标记。
+      x-error-codes: [VALIDATION_FAILED, INGREDIENT_NOT_FOUND, INVENTORY_ITEM_EXISTS, INTERNAL_ERROR]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateInventoryItemRequest'
+      responses:
+        '201':
+          description: 创建或复用成功
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InventoryItemView'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /inventory/{id}:
+    patch:
+      tags: [inventory]
+      operationId: patchInventoryItem
+      summary: 修改库存条目
+      description: |
+        可改数量、单位、位置、日期、备注；`ingredientId` 不可改，出现即 400 `IMMUTABLE_FIELD`。
+        `quantity=0` 表示耗尽，条目从在库列表隐藏（存储层保留墓碑）。
+        `expectedUpdatedAt` 可选；与当前值不一致但请求体内容与当前状态完全相同时视为幂等重放，返回 200。
+      x-idempotency:
+        strategy: optimistic-concurrency
+        repeatedResult: |
+          相同内容：200，即使 `expectedUpdatedAt` 过期也忽略；
+          不同内容且版本过期：409 `STALE_WRITE`。
+      x-transaction-boundary: 单个写事务，更新一行并同步耗尽标记。
+      x-error-codes: [VALIDATION_FAILED, IMMUTABLE_FIELD, INVENTORY_ITEM_NOT_FOUND, STALE_WRITE, INTERNAL_ERROR]
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchInventoryItemRequest'
+      responses:
+        '200':
+          description: '修改成功；数量为 0 时返回 `{ depleted: true, item }`'
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/InventoryItemView'
+                  - $ref: '#/components/schemas/DepletedInventoryItemResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+    delete:
+      tags: [inventory]
+      operationId: deleteInventoryItem
+      summary: 手动删除库存条目
+      description: 硬删除；已产生的扣减账本保留，但 `inventoryItemId` 置空。不存在也返回 204。
+      x-idempotency:
+        strategy: state-based
+        repeatedResult: 204；不存在不报错。
+      x-transaction-boundary: 单个写事务，删除库存行并置空账本引用。
+      x-error-codes: [INTERNAL_ERROR]
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '204':
+          description: 已删除或本就不存在
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /recipes:
+    get:
+      tags: [recipe]
+      operationId: listRecipes
+      summary: 菜谱库列表
+      description: 菜谱为只读参考数据，v0.1 不提供写接口。
+      x-idempotency:
+        strategy: safe
+        sideEffects: none
+      x-transaction-boundary: 只读查询。
+      x-error-codes: [VALIDATION_FAILED, INTERNAL_ERROR]
+      parameters:
+        - name: q
+          in: query
+          required: false
+          description: 菜名包含匹配
+          schema:
+            type: string
+            maxLength: 20
+        - name: category
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/RecipeCategory'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: 菜谱列表
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecipeListResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /recipes/{id}:
+    get:
+      tags: [recipe]
+      operationId: getRecipe
+      summary: 菜谱详情
+      x-idempotency:
+        strategy: safe
+        sideEffects: none
+      x-transaction-boundary: 只读查询。
+      x-error-codes: [RECIPE_NOT_FOUND, INTERNAL_ERROR]
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: 菜谱详情
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecipeDetail'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /recommendations:
+    get:
+      tags: [recommendation]
+      operationId: getRecommendations
+      summary: 用现有食材找菜
+      description: |
+        每次都基于当前在库快照重新计算，不缓存。排序由服务端一次确定：
+        可做在前；缺料组按 `missingCount` 升序；同缺料数按 `matchedMainCount` 降序；
+        再按菜名排序键升序；最终以 `id` 兜底，保证全序。
+      x-idempotency:
+        strategy: safe
+        sideEffects: none
+        note: 同一库存与菜谱库的重复调用必须返回相同集合与顺序。
+      x-transaction-boundary: 只读一致性快照，不写库、不预留库存。
+      x-error-codes: [VALIDATION_FAILED, INTERNAL_ERROR]
+      parameters:
+        - name: onlyCookable
+          in: query
+          required: false
+          description: 为 true 时只返回 `cookable` 组
+          schema:
+            type: boolean
+            default: false
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: 推荐结果
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecommendationResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /menus/{date}:
+    get:
+      tags: [menu]
+      operationId: getMenuDay
+      summary: 某天四餐菜单
+      description: 始终返回固定 4 个餐次；无菜单的餐次 `menuId` 为 null、`items` 为空、`completeness=empty`。
+      x-idempotency:
+        strategy: safe
+        sideEffects: none
+      x-transaction-boundary: 只读查询。
+      x-error-codes: [VALIDATION_FAILED, INTERNAL_ERROR]
+      parameters:
+        - $ref: '#/components/parameters/DatePath'
+      responses:
+        '200':
+          description: 某天菜单
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MenuDayView'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /menus:
+    get:
+      tags: [menu]
+      operationId: listMenus
+      summary: 日期区间菜单
+      description: 返回 `[from, to]` 内每天的四餐菜单，跨度不得超过 31 天；用于未来 7 天视图。
+      x-idempotency:
+        strategy: safe
+        sideEffects: none
+      x-transaction-boundary: 只读查询。
+      x-error-codes: [VALIDATION_FAILED, INTERNAL_ERROR]
+      parameters:
+        - name: from
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+        - name: to
+          in: query
+          required: true
+          description: 必须不早于 `from`，且与 `from` 的跨度不超过 31 天
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          description: 区间菜单，按日期升序
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MenuRangeResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /menus/{date}/{meal}/items:
+    post:
+      tags: [menu]
+      operationId: createMenuItem
+      summary: 加菜
+      description: |
+        `kind=recipe` 时 `recipeId` 必填且 `customName` 必须为空；
+        `kind=custom` 时 `customName` 必填 1～20 字且 `recipeId` 必须为空。
+        该日期+餐次的菜单不存在时，服务端在同一事务内创建。
+      x-idempotency:
+        strategy: unique-key
+        key: [date, meal, recipeId 或 customName 归一值]
+        repeatedResult: 409 `MENU_ITEM_DUPLICATE`，`details.menuItemId` 指向既有条目；不新增。
+      x-transaction-boundary: 单个写事务：必要时创建 `menu` + 插入 `menu_item` + 唯一约束检查；任一步失败全部回滚，不留下空菜单。
+      x-error-codes: [VALIDATION_FAILED, RECIPE_NOT_FOUND, MENU_ITEM_DUPLICATE, INTERNAL_ERROR]
+      parameters:
+        - $ref: '#/components/parameters/DatePath'
+        - $ref: '#/components/parameters/MealPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateMenuItemRequest'
+      responses:
+        '201':
+          description: 加菜成功
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MenuItemView'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /menu-items/{id}:
+    patch:
+      tags: [menu]
+      operationId: patchMenuItem
+      summary: 改份数
+      description: 只允许改 `servings`；已做条目必须先撤销再改，否则 409 `MENU_ITEM_DONE`。
+      x-idempotency:
+        strategy: optimistic-concurrency
+        repeatedResult: 相同份数重复提交返回 200（无额外副作用）。
+      x-transaction-boundary: 单个写事务，更新一行。
+      x-error-codes: [VALIDATION_FAILED, MENU_ITEM_NOT_FOUND, MENU_ITEM_DONE, INTERNAL_ERROR]
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchMenuItemRequest'
+      responses:
+        '200':
+          description: 修改成功
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MenuItemView'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+    delete:
+      tags: [menu]
+      operationId: deleteMenuItem
+      summary: 移除菜单项
+      description: 已做条目必须先 `undo`，否则 409 `MENU_ITEM_DONE`；不存在返回 204。
+      x-idempotency:
+        strategy: state-based
+        repeatedResult: 204；不存在不报错。
+      x-transaction-boundary: 单个写事务，删除条目。
+      x-error-codes: [MENU_ITEM_DONE, INTERNAL_ERROR]
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '204':
+          description: 已移除或本就不存在
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /menu-items/{id}/deduction-preview:
+    post:
+      tags: [deduction]
+      operationId: previewDeduction
+      summary: 扣减预览（不写库）
+      description: |
+        只读，不预留库存。`servings` 是 what-if 参数：传了按该份数预览，不传按菜单项当前份数。
+        只返回主料/辅料扣减行；调料不扣，单独放在 `excludedSeasonings`。
+        `custom` 条目没有预览，返回 400 `CUSTOM_ITEM_NOT_DEDUCTIBLE`。
+      x-idempotency:
+        strategy: safe
+        sideEffects: none
+      x-transaction-boundary: 只读查询，不写库、不锁库存。
+      x-error-codes: [VALIDATION_FAILED, CUSTOM_ITEM_NOT_DEDUCTIBLE, MENU_ITEM_NOT_FOUND, MENU_ITEM_DONE, INTERNAL_ERROR]
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeductionPreviewRequest'
+      responses:
+        '200':
+          description: 扣减预览
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeductionPreview'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /menu-items/{id}/complete:
+    post:
+      tags: [deduction]
+      operationId: completeMenuItem
+      summary: 确认已做/扣减
+      description: |
+        服务端以当前库存重新计算并执行，不信任客户端预览值。
+        `mode=deduct` 扣主料+辅料，调料不扣；`mode=mark_only` 只改菜单状态，不写库存、不写账本。
+        已做条目重复调用返回 200 且 `replayed=true`，不重复扣；已做状态下不能切换 `mode`，需先 `undo`。
+      x-idempotency:
+        strategy: state-based
+        key: [menuItemId, status]
+        repeatedResult: 200，`replayed=true`，库存不变；每个菜单项最多一条有效账本。
+      x-transaction-boundary: |
+        单个 SQLite 立即写事务（写锁），范围覆盖：读菜单项/菜谱/库存 → 写账本 → 改库存多行 → 改菜单状态。
+        任一步失败全部回滚：库存不变、状态不变、无账本。写锁超时返回 503 `DB_BUSY`。
+      x-error-codes: [VALIDATION_FAILED, CUSTOM_ITEM_NOT_DEDUCTIBLE, MENU_ITEM_NOT_FOUND, DEDUCTION_OVERRIDE_INVALID, DB_BUSY, INTERNAL_ERROR]
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CompleteRequest'
+      responses:
+        '200':
+          description: 完成结果；重复确认时 `replayed=true`
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CompleteResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /menu-items/{id}/undo:
+    post:
+      tags: [deduction]
+      operationId: undoMenuItem
+      summary: 撤销已做/回补库存
+      description: |
+        按账本记录的 `amount` 相对回补，不把库存设回 `beforeQuantity`，因此不会覆盖扣减后的手动修改。
+        目标库存行已被删除时跳过并在 `skipped` 说明；回补超过 9999 时截断并标 `capped=true`。
+        `planned` 条目重复撤销返回 200、`replayed=true`，不改数据。
+      x-idempotency:
+        strategy: state-based
+        key: [menuItemId, status]
+        repeatedResult: 200，`replayed=true`，`restored=[]`、`skipped=[]`；重复撤销不重复回补。
+      x-transaction-boundary: |
+        单个 SQLite 立即写事务：读有效账本 → 逐行加回库存 → 标记账本撤销 → 菜单回到 `planned`。
+        任一步失败全部回滚；`skipped` 是业务结果，不是失败。
+      x-error-codes: [MENU_ITEM_NOT_FOUND, DB_BUSY, INTERNAL_ERROR]
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: 撤销结果；重复撤销时 `replayed=true`
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UndoResult'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+components:
+  headers:
+    XRequestId:
+      description: 服务端生成的请求追踪 ID，与错误体中的 `requestId` 一致
+      required: true
+      schema:
+        type: string
+
+  parameters:
+    IdPath:
+      name: id
+      in: path
+      required: true
+      description: 不透明资源 ID；客户端不得解析。种子使用稳定 slug，用户创建使用 UUID。
+      schema:
+        type: string
+        minLength: 1
+    DatePath:
+      name: date
+      in: path
+      required: true
+      schema:
+        type: string
+        format: date
+    MealPath:
+      name: meal
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/Meal'
+    Limit:
+      name: limit
+      in: query
+      required: false
+      description: 可选返回条数上限；缺省返回全部匹配项
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 200
+
+  responses:
+    BadRequest:
+      description: 请求参数不合法（`VALIDATION_FAILED` / `IMMUTABLE_FIELD` / `CUSTOM_ITEM_NOT_DEDUCTIBLE`）
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/XRequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    NotFound:
+      description: 资源不存在（`INGREDIENT_NOT_FOUND` / `INVENTORY_ITEM_NOT_FOUND` / `RECIPE_NOT_FOUND` / `MENU_ITEM_NOT_FOUND`）
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/XRequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Conflict:
+      description: 冲突（`INGREDIENT_TERM_CONFLICT` / `INVENTORY_ITEM_EXISTS` / `MENU_ITEM_DUPLICATE` / `MENU_ITEM_DONE` / `STALE_WRITE`）
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/XRequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    UnprocessableEntity:
+      description: 扣减覆盖项非法（`DEDUCTION_OVERRIDE_INVALID`）
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/XRequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    TooManyRequests:
+      description: 预留：远程部署时由网关返回（`RATE_LIMITED`）
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/XRequestId'
+        Retry-After:
+          description: 建议重试等待秒数
+          schema:
+            type: integer
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    InternalError:
+      description: 未预期异常（`INTERNAL_ERROR`）
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/XRequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    ServiceUnavailable:
+      description: SQLite 写锁超时或服务暂不可用（`DB_BUSY`）
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/XRequestId'
+        Retry-After:
+          description: 建议重试等待秒数
+          schema:
+            type: integer
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+
+  schemas:
+    # ---------- 通用标量 ----------
+    Quantity:
+      type: number
+      minimum: 0
+      maximum: 9999
+      multipleOf: 0.5
+      description: 0～9999，必须是 0.5 的整数倍，最多 1 位小数。
+    PositiveQuantity:
+      allOf:
+        - $ref: '#/components/schemas/Quantity'
+        - exclusiveMinimum: 0
+    Servings:
+      type: number
+      enum: [0.5, 1, 1.5, 2]
+      description: 份数，`1` 表示按菜谱基准 2 人份的用量。
+    Meal:
+      type: string
+      enum: [breakfast, lunch, dinner, snack]
+      description: 早餐 / 午餐 / 晚餐 / 加餐
+    Location:
+      type: string
+      enum: [fridge, freezer, pantry]
+      description: 冷藏 / 冷冻 / 常温
+    IngredientCategory:
+      type: string
+      enum: [vegetable, meat_egg, seafood, soy, staple, seasoning, other]
+      description: 蔬菜 / 肉蛋 / 水产 / 豆制品 / 主食 / 调料 / 其他
+    RecipeCategory:
+      type: string
+      enum: [meat, vegetable, soup, staple, other]
+      description: 荤菜 / 素菜 / 汤羹 / 主食 / 其他
+    IngredientRole:
+      type: string
+      enum: [main, aux, seasoning]
+      description: 主料 / 辅料 / 调料
+    DeductionLineRole:
+      type: string
+      enum: [main, aux]
+      description: 扣减行只包含主料与辅料，调料不出现。
+    MenuItemKind:
+      type: string
+      enum: [recipe, custom]
+      description: 菜谱 / 自定义菜名
+    MenuItemStatus:
+      type: string
+      enum: [planned, done]
+      description: 计划中 / 已做
+    ExpiryStatus:
+      type: string
+      enum: [expired, soon, fresh, none]
+      description: 已过期 / 临期（到期日−今天∈[0,3]）/ 正常 / 无到期日
+    DeductionLineStatus:
+      type: string
+      enum: [ok, insufficient, missing, unit_mismatch]
+      description: 可扣 / 不足 / 缺 / 需手动确认（单位不一致）
+    StockImpact:
+      type: string
+      enum: [pending, deducted, none]
+      description: 待扣 / 已扣 / 不扣
+    MenuCompleteness:
+      type: string
+      enum: [empty, planned, done]
+      description: 未排 / 计划中 / 已做，由条目派生
+    CompletionMode:
+      type: string
+      enum: [deduct, mark_only]
+      description: 扣库存 / 只标记已做
+    EmptyReason:
+      type: [string, "null"]
+      enum: [INVENTORY_EMPTY, null]
+      description: 库存为空时为 `INVENTORY_EMPTY`，否则为 null。
+
+    # ---------- 错误 ----------
+    ErrorCode:
+      type: string
+      enum:
+        - VALIDATION_FAILED
+        - IMMUTABLE_FIELD
+        - CUSTOM_ITEM_NOT_DEDUCTIBLE
+        - INGREDIENT_NOT_FOUND
+        - INVENTORY_ITEM_NOT_FOUND
+        - RECIPE_NOT_FOUND
+        - MENU_ITEM_NOT_FOUND
+        - INGREDIENT_TERM_CONFLICT
+        - INVENTORY_ITEM_EXISTS
+        - MENU_ITEM_DUPLICATE
+        - MENU_ITEM_DONE
+        - STALE_WRITE
+        - DEDUCTION_OVERRIDE_INVALID
+        - RATE_LIMITED
+        - INTERNAL_ERROR
+        - DB_BUSY
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, requestId]
+          additionalProperties: false
+          properties:
+            code:
+              $ref: '#/components/schemas/ErrorCode'
+            message:
+              type: string
+              description: 可直接展示的中文文案；客户端不得按文案分支。
+            details:
+              type: [object, "null"]
+              description: 结构化补充；字段随 `code` 变化，客户端只按 `code` 分支。
+              additionalProperties: false
+              properties:
+                fields:
+                  type: array
+                  description: VALIDATION_FAILED 时的逐字段错误
+                  items:
+                    type: object
+                    required: [path, rule]
+                    additionalProperties: false
+                    properties:
+                      path: { type: string }
+                      rule: { type: string }
+                field: { type: string }
+                menuItemId: { type: string }
+                status:
+                  $ref: '#/components/schemas/MenuItemStatus'
+                id: { type: string }
+                term: { type: string }
+                ingredientId: { type: string }
+                inventoryItemId: { type: string }
+                currentUpdatedAt:
+                  type: [string, "null"]
+                  format: date-time
+                reason: { type: string }
+                retryAfterSeconds: { type: integer, minimum: 1 }
+                requestId: { type: string }
+            requestId:
+              type: string
+
+    # ---------- 食材 ----------
+    IngredientView:
+      type: object
+      required: [id, name, aliases, category, defaultUnit, source]
+      additionalProperties: false
+      properties:
+        id: { type: string }
+        name: { type: string, minLength: 1, maxLength: 20 }
+        aliases:
+          type: array
+          maxItems: 5
+          items: { type: string, minLength: 1, maxLength: 20 }
+        category:
+          $ref: '#/components/schemas/IngredientCategory'
+        defaultUnit: { type: string, minLength: 1, maxLength: 5 }
+        source:
+          type: string
+          enum: [builtin, custom]
+          description: 内置 / 自定义
+    IngredientRef:
+      type: object
+      required: [id, name, category]
+      additionalProperties: false
+      properties:
+        id: { type: string }
+        name: { type: string }
+        category:
+          $ref: '#/components/schemas/IngredientCategory'
+    CreateIngredientRequest:
+      type: object
+      required: [name, category, defaultUnit]
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 20 }
+        aliases:
+          type: array
+          maxItems: 5
+          items: { type: string, minLength: 1, maxLength: 20 }
+        category:
+          $ref: '#/components/schemas/IngredientCategory'
+        defaultUnit: { type: string, minLength: 1, maxLength: 5 }
+    IngredientListResponse:
+      type: object
+      required: [items, total]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/IngredientView'
+        total: { type: integer, minimum: 0 }
+
+    # ---------- 库存 ----------
+    InventoryItemView:
+      type: object
+      required: [id, ingredient, quantity, unit, location, addedOn, expiresOn, note, expiryStatus, daysUntilExpiry, updatedAt]
+      additionalProperties: false
+      properties:
+        id: { type: string }
+        ingredient:
+          $ref: '#/components/schemas/IngredientRef'
+        quantity:
+          $ref: '#/components/schemas/Quantity'
+        unit: { type: string, minLength: 1, maxLength: 5 }
+        location:
+          $ref: '#/components/schemas/Location'
+        addedOn:
+          type: string
+          format: date
+        expiresOn:
+          type: [string, "null"]
+          format: date
+        note:
+          type: string
+          maxLength: 50
+        expiryStatus:
+          $ref: '#/components/schemas/ExpiryStatus'
+        daysUntilExpiry:
+          type: [integer, "null"]
+          description: 到期日−今天；负数表示已过期，无到期日为 null。
+        updatedAt:
+          type: string
+          format: date-time
+    InventoryListResponse:
+      type: object
+      required: [items, totalInStock, filteredCount]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/InventoryItemView'
+        totalInStock:
+          type: integer
+          minimum: 0
+          description: 未过滤的在库条数（quantity > 0）
+        filteredCount:
+          type: integer
+          minimum: 0
+          description: 当前过滤结果条数
+    CreateInventoryItemRequest:
+      type: object
+      required: [ingredientId, quantity, unit, location]
+      additionalProperties: false
+      properties:
+        ingredientId: { type: string }
+        quantity:
+          allOf:
+            - $ref: '#/components/schemas/PositiveQuantity'
+        unit: { type: string, minLength: 1, maxLength: 5 }
+        location:
+          $ref: '#/components/schemas/Location'
+        addedOn:
+          type: string
+          format: date
+          description: 默认今天，不得晚于今天
+        expiresOn:
+          type: [string, "null"]
+          format: date
+          description: 可空；不为空时不得早于 addedOn
+        note:
+          type: string
+          maxLength: 50
+    PatchInventoryItemRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        ingredientId:
+          type: string
+          deprecated: true
+          description: 不可变字段；只要出现就返回 400 `IMMUTABLE_FIELD`，即使值与原值相同。
+        quantity:
+          $ref: '#/components/schemas/Quantity'
+          description: 0 表示耗尽，条目从在库列表隐藏
+        unit: { type: string, minLength: 1, maxLength: 5 }
+        location:
+          $ref: '#/components/schemas/Location'
+        addedOn:
+          type: string
+          format: date
+          description: 不得晚于今天
+        expiresOn:
+          type: [string, "null"]
+          format: date
+          description: 显式 null 清空；不为空时不得早于 addedOn
+        note: { type: string, maxLength: 50 }
+        expectedUpdatedAt:
+          type: string
+          format: date-time
+          description: 乐观并发版本；相同内容时忽略，不同内容且不一致时 409 `STALE_WRITE`
+    DepletedInventoryItemResponse:
+      type: object
+      required: [depleted, item]
+      additionalProperties: false
+      properties:
+        depleted:
+          type: boolean
+          const: true
+        item:
+          $ref: '#/components/schemas/InventoryItemView'
+
+    # ---------- 菜谱 ----------
+    RecipeSummary:
+      type: object
+      required: [id, name, category, durationMinutes, baseServings, mainIngredientCount]
+      additionalProperties: false
+      properties:
+        id: { type: string }
+        name: { type: string, minLength: 1, maxLength: 20 }
+        category:
+          $ref: '#/components/schemas/RecipeCategory'
+        durationMinutes:
+          type: [integer, "null"]
+          minimum: 1
+          maximum: 240
+        baseServings:
+          type: integer
+          const: 2
+        mainIngredientCount:
+          type: integer
+          minimum: 0
+    RecipeRef:
+      type: object
+      required: [id, name]
+      additionalProperties: false
+      properties:
+        id: { type: string }
+        name: { type: string }
+    RecipeIngredientView:
+      type: object
+      required: [ingredientId, displayName, quantity, unit, role]
+      additionalProperties: false
+      properties:
+        ingredientId: { type: string }
+        displayName: { type: string, minLength: 1, maxLength: 20 }
+        quantity:
+          $ref: '#/components/schemas/PositiveQuantity'
+        unit: { type: string, minLength: 1, maxLength: 5 }
+        role:
+          $ref: '#/components/schemas/IngredientRole'
+    RecipeStep:
+      type: object
+      required: [seq, text]
+      additionalProperties: false
+      properties:
+        seq:
+          type: integer
+          minimum: 1
+          maximum: 20
+          description: 从 1 开始连续编号
+        text: { type: string, minLength: 1, maxLength: 200 }
+    RecipeDetail:
+      type: object
+      required: [id, name, category, durationMinutes, baseServings, mainIngredientCount, ingredients, steps, source]
+      additionalProperties: false
+      properties:
+        id: { type: string }
+        name: { type: string, minLength: 1, maxLength: 20 }
+        category:
+          $ref: '#/components/schemas/RecipeCategory'
+        durationMinutes:
+          type: [integer, "null"]
+          minimum: 1
+          maximum: 240
+        baseServings:
+          type: integer
+          const: 2
+        mainIngredientCount:
+          type: integer
+          minimum: 0
+        ingredients:
+          type: array
+          items:
+            $ref: '#/components/schemas/RecipeIngredientView'
+        steps:
+          type: array
+          minItems: 3
+          maxItems: 20
+          items:
+            $ref: '#/components/schemas/RecipeStep'
+        source:
+          type: string
+          const: builtin
+    RecipeListResponse:
+      type: object
+      required: [items, total]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/RecipeSummary'
+        total: { type: integer, minimum: 0 }
+
+    # ---------- 推荐 ----------
+    MissingIngredient:
+      type: object
+      required: [ingredientId, name]
+      additionalProperties: false
+      properties:
+        ingredientId: { type: string }
+        name: { type: string }
+    RecommendationItem:
+      type: object
+      required: [recipe, status, missingMainIngredients, matchedMainCount, mainCount, missingCount]
+      additionalProperties: false
+      properties:
+        recipe:
+          $ref: '#/components/schemas/RecipeSummary'
+        status:
+          type: string
+          enum: [cookable, missing]
+        missingMainIngredients:
+          type: array
+          description: 只统计主料缺失
+          items:
+            $ref: '#/components/schemas/MissingIngredient'
+        matchedMainCount: { type: integer, minimum: 0 }
+        mainCount: { type: integer, minimum: 0 }
+        missingCount: { type: integer, minimum: 0 }
+    RecommendationGroup:
+      type: object
+      required: [key, title, items]
+      additionalProperties: false
+      properties:
+        key:
+          type: string
+          enum: [cookable, missing]
+        title: { type: string }
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/RecommendationItem'
+    RecommendationResponse:
+      type: object
+      required: [inventoryItemCount, generatedAt, groups, fallback, emptyReason]
+      additionalProperties: false
+      properties:
+        inventoryItemCount:
+          type: integer
+          minimum: 0
+          description: 参与匹配的在库条目数（quantity > 0）
+        generatedAt:
+          type: string
+          format: date-time
+        groups:
+          type: array
+          description: 有序；`onlyCookable=true` 时不返回 missing 组
+          items:
+            $ref: '#/components/schemas/RecommendationGroup'
+        fallback:
+          type: boolean
+          description: 有食材但可做为 0 时为 true，missing 组只给缺料最少的 5 道
+        emptyReason:
+          $ref: '#/components/schemas/EmptyReason'
+
+    # ---------- 菜单 ----------
+    MenuItemDeductionSummary:
+      type: object
+      required: [lineCount, appliedAt]
+      additionalProperties: false
+      properties:
+        lineCount: { type: integer, minimum: 0 }
+        appliedAt:
+          type: string
+          format: date-time
+    MenuItemView:
+      type: object
+      required: [id, menuId, date, meal, kind, recipe, customName, servings, status, doneAt, stockImpact, deductionSummary]
+      additionalProperties: false
+      properties:
+        id: { type: string }
+        menuId: { type: string }
+        date:
+          type: string
+          format: date
+        meal:
+          $ref: '#/components/schemas/Meal'
+        kind:
+          $ref: '#/components/schemas/MenuItemKind'
+        recipe:
+          oneOf:
+            - $ref: '#/components/schemas/RecipeRef'
+            - type: "null"
+          description: "`kind=custom` 时为 null"
+        customName:
+          type: [string, "null"]
+          minLength: 1
+          maxLength: 20
+          description: "`kind=recipe` 时为 null"
+        servings:
+          $ref: '#/components/schemas/Servings'
+        status:
+          $ref: '#/components/schemas/MenuItemStatus'
+        doneAt:
+          type: [string, "null"]
+          format: date-time
+        stockImpact:
+          $ref: '#/components/schemas/StockImpact'
+        deductionSummary:
+          oneOf:
+            - $ref: '#/components/schemas/MenuItemDeductionSummary'
+            - type: "null"
+    MenuMealView:
+      type: object
+      required: [meal, menuId, completeness, items]
+      additionalProperties: false
+      properties:
+        meal:
+          $ref: '#/components/schemas/Meal'
+        menuId:
+          type: [string, "null"]
+          description: 该餐次无菜单时为 null
+        completeness:
+          $ref: '#/components/schemas/MenuCompleteness'
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/MenuItemView'
+    MenuDayView:
+      type: object
+      required: [date, meals]
+      additionalProperties: false
+      properties:
+        date:
+          type: string
+          format: date
+        meals:
+          type: array
+          minItems: 4
+          maxItems: 4
+          description: 固定顺序：breakfast、lunch、dinner、snack
+          items:
+            $ref: '#/components/schemas/MenuMealView'
+    MenuRangeResponse:
+      type: object
+      required: [days]
+      additionalProperties: false
+      properties:
+        days:
+          type: array
+          items:
+            $ref: '#/components/schemas/MenuDayView'
+    CreateMenuItemRequest:
+      type: object
+      required: [kind, servings]
+      additionalProperties: false
+      properties:
+        kind:
+          $ref: '#/components/schemas/MenuItemKind'
+        recipeId:
+          type: [string, "null"]
+        customName:
+          type: [string, "null"]
+          minLength: 1
+          maxLength: 20
+        servings:
+          $ref: '#/components/schemas/Servings'
+      allOf:
+        - if:
+            properties:
+              kind:
+                const: recipe
+            required: [kind]
+          then:
+            required: [recipeId]
+            properties:
+              recipeId: { type: string }
+              customName: { type: "null" }
+        - if:
+            properties:
+              kind:
+                const: custom
+            required: [kind]
+          then:
+            required: [customName]
+            properties:
+              customName: { type: string, minLength: 1, maxLength: 20 }
+              recipeId: { type: "null" }
+    PatchMenuItemRequest:
+      type: object
+      required: [servings]
+      additionalProperties: false
+      properties:
+        servings:
+          $ref: '#/components/schemas/Servings'
+
+    # ---------- 扣减 ----------
+    ExcludedSeasoning:
+      type: object
+      required: [ingredientId, displayName, quantity, unit]
+      additionalProperties: false
+      properties:
+        ingredientId: { type: string }
+        displayName: { type: string }
+        quantity:
+          $ref: '#/components/schemas/PositiveQuantity'
+        unit: { type: string, minLength: 1, maxLength: 5 }
+    DeductionLine:
+      type: object
+      required: [ingredientId, displayName, role, requiredQuantity, unit, inventoryItemId, beforeQuantity, afterQuantity, status, note]
+      additionalProperties: false
+      properties:
+        ingredientId: { type: string }
+        displayName: { type: string }
+        role:
+          $ref: '#/components/schemas/DeductionLineRole'
+        requiredQuantity:
+          $ref: '#/components/schemas/PositiveQuantity'
+        unit: { type: string, minLength: 1, maxLength: 5 }
+        inventoryItemId:
+          type: [string, "null"]
+          description: 缺料时为 null
+        beforeQuantity:
+          type: [number, "null"]
+          minimum: 0
+          maximum: 9999
+          multipleOf: 0.5
+        afterQuantity:
+          type: [number, "null"]
+          minimum: 0
+          maximum: 9999
+          multipleOf: 0.5
+        status:
+          $ref: '#/components/schemas/DeductionLineStatus'
+        note:
+          type: [string, "null"]
+    DeductionSummary:
+      type: object
+      required: [deductibleCount, insufficientCount, missingCount, unitMismatchCount]
+      additionalProperties: false
+      properties:
+        deductibleCount: { type: integer, minimum: 0 }
+        insufficientCount: { type: integer, minimum: 0 }
+        missingCount: { type: integer, minimum: 0 }
+        unitMismatchCount: { type: integer, minimum: 0 }
+    DeductionPreview:
+      type: object
+      required: [lines, excludedSeasonings, summary, canComplete]
+      additionalProperties: false
+      properties:
+        lines:
+          type: array
+          description: 只含主料/辅料
+          items:
+            $ref: '#/components/schemas/DeductionLine'
+        excludedSeasonings:
+          type: array
+          items:
+            $ref: '#/components/schemas/ExcludedSeasoning'
+        summary:
+          $ref: '#/components/schemas/DeductionSummary'
+        canComplete:
+          type: boolean
+          description: recipe 条目恒为 true；缺料/单位不一致不阻止确认
+    DeductionPreviewRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        servings:
+          $ref: '#/components/schemas/Servings'
+          description: what-if 参数，不持久化
+    DeductionOverride:
+      type: object
+      required: [ingredientId, quantity, unit]
+      additionalProperties: false
+      properties:
+        ingredientId: { type: string }
+        quantity:
+          $ref: '#/components/schemas/Quantity'
+        unit:
+          type: string
+          minLength: 1
+          maxLength: 5
+          description: 必须与目标库存行单位一致
+    CompleteRequest:
+      type: object
+      required: [mode]
+      additionalProperties: false
+      properties:
+        mode:
+          $ref: '#/components/schemas/CompletionMode'
+        overrides:
+          type: array
+          description: 只允许指向 `unit_mismatch` 行
+          items:
+            $ref: '#/components/schemas/DeductionOverride'
+        previewedAt:
+          type: [string, "null"]
+          format: date-time
+          description: 预览时间；仅用于计算 `changedSincePreview`，不阻塞完成
+    CompleteResultDeduction:
+      type: object
+      required: [appliedAt, lines, overridesApplied]
+      additionalProperties: false
+      properties:
+        appliedAt:
+          type: string
+          format: date-time
+        lines:
+          type: array
+          items:
+            $ref: '#/components/schemas/DeductionLine'
+        overridesApplied: { type: integer, minimum: 0 }
+    CompleteResult:
+      type: object
+      required: [item, deduction, replayed, changedSincePreview]
+      additionalProperties: false
+      properties:
+        item:
+          $ref: '#/components/schemas/MenuItemView'
+        deduction:
+          $ref: '#/components/schemas/CompleteResultDeduction'
+        replayed:
+          type: boolean
+          description: true 表示此前已完成，本次无任何副作用
+        changedSincePreview:
+          type: boolean
+          description: 请求带 previewedAt 且参与扣减的库存条目在该时间后有更新时为 true；服务端仍执行当前值
+    RestoredLine:
+      type: object
+      required: [ingredientId, amount, unit, inventoryItemId, capped]
+      additionalProperties: false
+      properties:
+        ingredientId: { type: string }
+        amount:
+          $ref: '#/components/schemas/PositiveQuantity'
+        unit: { type: string, minLength: 1, maxLength: 5 }
+        inventoryItemId: { type: string }
+        capped:
+          type: boolean
+          default: false
+          description: true 表示回补超过 9999，已按上限截断
+    SkippedLine:
+      type: object
+      required: [ingredientId, reason]
+      additionalProperties: false
+      properties:
+        ingredientId: { type: string }
+        reason:
+          type: string
+          enum: [TARGET_DELETED, TARGET_MISSING]
+    UndoResult:
+      type: object
+      required: [item, restored, skipped, replayed]
+      additionalProperties: false
+      properties:
+        item:
+          $ref: '#/components/schemas/MenuItemView'
+        restored:
+          type: array
+          items:
+            $ref: '#/components/schemas/RestoredLine'
+        skipped:
+          type: array
+          items:
+            $ref: '#/components/schemas/SkippedLine'
+        replayed:
+          type: boolean
+          description: true 表示此前已撤销或条目本就未做，本次无副作用
+
+    # ---------- 系统 ----------
+    HealthResponse:
+      type: object
+      required: [status, db, schemaVersion, seedVersion]
+      additionalProperties: false
+      properties:
+        status:
+          type: string
+          enum: [ok, degraded]
+        db:
+          type: string
+          enum: [ok, error]
+        schemaVersion: { type: string }
+        seedVersion: { type: string }

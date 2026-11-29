@@ -234,7 +234,7 @@ export function InventoryPage() {
           )}
 
           <p className="page-footnote">
-            数量、临期状态与排序均由服务端给出；Mock 数据只用于验证结构与交互。
+            数量、临期状态与排序均由服务端给出，前端不复算、不重排。
           </p>
         </>
       ) : null}

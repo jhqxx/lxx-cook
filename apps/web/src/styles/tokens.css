@@ -1,0 +1,131 @@
+/* 唯一的设计 token 来源：颜色、间距、字号、圆角、阴影。组件样式只消费变量。 */
+:root {
+  color-scheme: light;
+
+  /* 颜色 */
+  --color-bg: #f6f2e9;
+  --color-bg-soft: #efe8d9;
+  --color-surface: #fffdf8;
+  --color-surface-muted: #f1ebde;
+  --color-surface-strong: #e8e0cf;
+  --color-ink: #1e2a24;
+  --color-ink-strong: #121d17;
+  --color-muted: #5f6c64;
+  --color-faint: #87938b;
+  --color-border: #ded5c3;
+  --color-border-strong: #c5b9a2;
+  --color-brand: #1e5c45;
+  --color-brand-strong: #144a36;
+  --color-brand-soft: #e2efe8;
+  --color-on-brand: #fffdf8;
+  --color-accent: #b5532d;
+  --color-accent-strong: #92401f;
+  --color-accent-soft: #f7e5da;
+  --color-success: #1d6b43;
+  --color-success-soft: #e0f0e6;
+  --color-warning: #865600;
+  --color-warning-soft: #f8ecd0;
+  --color-danger: #a52a22;
+  --color-danger-soft: #f8e0dd;
+  --color-on-danger: #fffdf8;
+  --color-focus: #0a66c2;
+  --color-skeleton-base: #e9e2d3;
+  --color-skeleton-shine: #f7f2e7;
+  --color-backdrop: rgba(18, 29, 23, 0.45);
+  --color-highlight: rgba(181, 83, 45, 0.12);
+
+  /* 阴影 */
+  --shadow-card: 0 1px 2px rgba(18, 29, 23, 0.05),
+    0 16px 36px -28px rgba(18, 29, 23, 0.45);
+  --shadow-lift: 0 2px 4px rgba(18, 29, 23, 0.06),
+    0 24px 48px -30px rgba(18, 29, 23, 0.5);
+  --shadow-header: 0 1px 0 var(--color-border);
+
+  /* 字体 */
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+  --font-display: "Songti SC", "Noto Serif SC", "STSong", "SimSun", serif;
+  --font-mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+
+  /* 字号 */
+  --text-2xs: 0.6875rem;
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-base: 1rem;
+  --text-lg: 1.125rem;
+  --text-xl: 1.375rem;
+  --text-2xl: 1.75rem;
+  --text-3xl: 2.25rem;
+  --text-4xl: 3rem;
+
+  --leading-tight: 1.22;
+  --leading-snug: 1.4;
+  --leading-normal: 1.65;
+
+  /* 间距（4px 基准） */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2rem;
+  --space-7: 3rem;
+  --space-8: 4rem;
+  --space-9: 6rem;
+
+  /* 圆角 */
+  --radius-sm: 0.5rem;
+  --radius-md: 0.75rem;
+  --radius-lg: 1.125rem;
+  --radius-xl: 1.75rem;
+  --radius-full: 999px;
+
+  /* 布局与动效 */
+  --content-max: 1120px;
+  --header-height: 4.5rem;
+  --transition-fast: 140ms ease;
+  --transition-base: 220ms ease;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+
+    --color-bg: #111713;
+    --color-bg-soft: #17201b;
+    --color-surface: #1b2420;
+    --color-surface-muted: #222e28;
+    --color-surface-strong: #2b3932;
+    --color-ink: #edf2ee;
+    --color-ink-strong: #ffffff;
+    --color-muted: #a6b3ab;
+    --color-faint: #829188;
+    --color-border: #34423a;
+    --color-border-strong: #4a5a51;
+    --color-brand: #86c9aa;
+    --color-brand-strong: #a7dcc3;
+    --color-brand-soft: #22382d;
+    --color-on-brand: #102218;
+    --color-accent: #e4a181;
+    --color-accent-strong: #f1b89d;
+    --color-accent-soft: #3a2a22;
+    --color-success: #8fd3ab;
+    --color-success-soft: #1f3428;
+    --color-warning: #e5bf78;
+    --color-warning-soft: #362d1c;
+    --color-danger: #f0a19a;
+    --color-danger-soft: #3a2422;
+    --color-on-danger: #2b1210;
+    --color-focus: #78b7ff;
+    --color-skeleton-base: #26322c;
+    --color-skeleton-shine: #33423a;
+    --color-backdrop: rgba(0, 0, 0, 0.62);
+    --color-highlight: rgba(228, 161, 129, 0.14);
+
+    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.25),
+      0 18px 40px -28px rgba(0, 0, 0, 0.8);
+    --shadow-lift: 0 2px 4px rgba(0, 0, 0, 0.3),
+      0 26px 52px -30px rgba(0, 0, 0, 0.9);
+    --shadow-header: 0 1px 0 var(--color-border);
+  }
+}

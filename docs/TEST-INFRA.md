@@ -3,8 +3,8 @@
 | 项 | 内容 |
 |---|---|
 | 文档 | `docs/TEST-INFRA.md` |
-| 版本 | v0.1 |
-| 状态 | 待评审（当前无实现代码，命令与路径是设计契约，不是已实现事实） |
+| 版本 | v0.2 |
+| 状态 | 库存切片冒烟已落地（`pnpm smoke`，见第 11 节）；SQLite 全量回归仍是设计契约 |
 | 作者 | 诸小工（测试基建） |
 | 日期 | 2026-11-28 |
 | 依据 | `docs/ARCHITECTURE.md` v0.1、`docs/TEST-STRATEGY.md` v0.1、`docs/TEST-CASES.md` v0.1、`docs/RUNBOOK.md` v0.1 |
@@ -27,7 +27,9 @@
 
 ### 0.2 当前状态与写法约定
 
-- 仓库当前只有文档，没有 `package.json`、`apps/`、`packages/`、`.github/`。因此本文所有命令、路径、参数都是**待落地的契约**，不是可执行事实。
+- 仓库现状（v0.2）：已有 `apps/web`（Vite + React）、`apps/api`（Fastify + JSON 文件）、`contracts/openapi.yaml`、`.github/workflows/ci.yml`，以及根目录 `package.json` 与 `scripts/smoke.mjs`。
+- 第 2～8 节仍是**待落地的全量契约**：`pnpm verify`、`scripts/verify.mjs`、SQLite 夹具与分片都还没有实现；不要按这些命令判断当前可跑什么。
+- 当前**唯一可执行的回归入口**是第 11 节的 `pnpm smoke`：16 条库存切片用例，覆盖 `GET /health`、`GET /inventory`、`PATCH /inventory/{id}` 与前端 `/inventory` 真实浏览器渲染。
 - 凡是需要代码、依赖或 CI 平台才能确定的，标 `TBD-INF-*`，集中见第 9 节，并给出默认建议。
 - 文中「必须」表示落地时的硬约束；「建议」表示可以按实际情况调整，但要在变更记录说明。
 - 本文不写实现代码；shell 片段只是命令约定，最终以 `scripts/verify.mjs` 的 `--help` 为准。
@@ -843,18 +845,94 @@ PR 评论固定包含：总数/通过/失败/跳过、新增失败（与目标�
 - [ ] 新增用例的步骤不需要改 CI 或编排器。
 - [ ] 当前已知不稳定用例：无（尚无实现代码）；隔离登记文件为空，首次实现后按 7.4 维护。
 
-## 11. 变更记录
+## 11. 已落地：库存切片冒烟（v0.2）
+
+> 适用任务：`LXXCOOK-8` 库存读写最小闭环。范围只有 `apps/api` 已实现的 3 个 operation 与前端 `/inventory` 页；其余 16 个 operation 是刻意未实现，不在本套件里。
+
+### 12.1 一条命令
+
+```bash
+pnpm install            # 首次：分别在 apps/api、apps/web 装依赖；脚本检测到缺依赖时也会自动装
+pnpm smoke              # 等价于 node scripts/smoke.mjs；pnpm test 是别名
+```
+
+| 场景 | 命令 | 结果 |
+|---|---|---|
+| 全量冒烟（接口 + 页面） | `pnpm smoke` | 16 条用例，失败退出码 1 |
+| 只跑接口 | `pnpm smoke --skip-ui` | 15 条接口用例 + 1 条 UI 记为 `skipped`（报告写明原因） |
+| 单条/分组定位 | `pnpm smoke --grep PATCH`、`--grep SMOKE-API-003` | 过滤后 0 条退出码 5 |
+| 固定端口排查 | `pnpm smoke --api-port 4100 --web-port 4173` | 端口被占用按环境错误退出 3 |
+| 保留现场 | `pnpm smoke --keep-data` | 保留临时数据文件与 Chrome profile，并打印路径 |
+
+脚本做的事（`scripts/smoke.mjs`）：
+
+1. 预检 Node ≥ 22、pnpm 可用；`apps/api`、`apps/web` 缺 `node_modules` 时按锁文件安装。
+2. 构建 `apps/api`；需要 UI 时用 `VITE_API_BASE=http://127.0.0.1:<临时端口>` 构建 `apps/web`。
+3. 把夹具写到 `os.tmpdir()/lxx-cook-smoke-*/inventory.json`，用该文件启动 API；**不读写 `apps/api/data/inventory.json`**。
+4. 起 `vite preview`（临时端口），用本机 Chrome/Chromium `--headless --dump-dom` 渲染 `/inventory`。
+5. 顺序执行用例，写 `test-results/summary.json` 与 `test-results/junit/smoke.xml`，最后清理子进程与临时目录。
+
+### 12.2 用例清单（16 条）
+
+| 编号 | 层 | 验什么 | 追溯 |
+|---|---|---|---|
+| SMOKE-API-001 | api | `/health` 200、`{ok:true}`、带 `X-Request-Id` | 任务描述 |
+| SMOKE-API-002 | api | `/inventory` 信封与 11 字段严格等于 `InventoryItemView`，计数正确 | 契约 5.5 |
+| SMOKE-API-003 | api | 排序 `expired→soon→fresh→none`、同组 `addedOn` 倒序、`quantity=0` 隐藏 | AC-06 |
+| SMOKE-API-004 | api | `q` 按名称过滤、去首尾空格、空结果计数 | AC-07 |
+| SMOKE-API-005 | api | `category` + `location` 组合过滤 | AC-07 |
+| SMOKE-API-006 | api | `expiryStatus` 三种派生状态过滤 | AC-06 |
+| SMOKE-API-007 | api | `limit` 截断 items，`filteredCount` 按结果算 | 契约 5.5 |
+| SMOKE-API-008 | api | 非法枚举/`limit=0` → 400 `VALIDATION_FAILED`，错误体与 `X-Request-Id` 一致 | 契约错误模型 |
+| SMOKE-UI-001 | ui | `/inventory` 按接口顺序渲染同一份数据、数量文本、备注与空/错态 | AC-06 |
+| SMOKE-API-009 | api | PATCH 改数量：响应、落盘文件、列表三处一致 | AC-04 |
+| SMOKE-API-010 | api | 同内容重放 200 且不刷新 `updatedAt` | 契约 5.7 |
+| SMOKE-API-011 | api | 不同内容 + 过期 `expectedUpdatedAt` → 409 `STALE_WRITE`，数量不变 | 契约 5.7 |
+| SMOKE-API-012 | api | `ingredientId` → 400 `IMMUTABLE_FIELD` | 契约 5.7 |
+| SMOKE-API-013 | api | 6 类非法请求体逐项 400 + `details.fields` | 契约 5.7 |
+| SMOKE-API-014 | api | 不存在 id → 404 `INVENTORY_ITEM_NOT_FOUND` | 契约 5.7 |
+| SMOKE-API-015 | api | `quantity=0` 返回 depleted、从列表隐藏、搜索无结果，改回正数恢复 | AC-05 |
+
+### 12.3 确定性、隔离与已知边界
+
+- **不依赖宿主机日期**：夹具按 `Asia/Shanghai` 的「今天」生成 `-1 / +1 / +10 / null` 到期日，跨天跑仍然稳定。
+- **不依赖执行顺序**：PATCH 用例各自先读当前值再改；耗尽用例在 `finally` 里恢复原数量。
+- **不改产品数据**：只操作临时副本；跑完 `git status` 不应出现 `apps/api/data/inventory.json`。
+- **不 mock 被测对象**：真实 Fastify 进程 + 真实 HTTP + 真实浏览器；只构造数据，不替换仓储与响应。
+- **UI 用真实 Chrome**：`--dump-dom` 只证明「渲染后的 DOM 与接口一致」，不覆盖交互点击、控制台报错和可访问性；这些留给后续 Playwright E2E。
+- **浏览器缺失即环境错误（退出码 3）**，不会静默变绿；确需只跑接口时显式 `--skip-ui`，报告记 `skipped`。
+- **不覆盖**：未实现的 16 个 operation、`POST/DELETE /inventory`、鉴权、数据库、并发写压力、契约 drift 门禁。
+- **并发限制**：同一工作区并行跑两个 `pnpm smoke` 会同时写 `apps/web/dist` 与 `test-results/`，请用 `--report-dir` 隔离报告，构建产物冲突按环境错误处理。
+
+### 12.4 产物与怎么加用例
+
+| 产物 | 内容 |
+|---|---|
+| `test-results/summary.json` | 运行标识、阶段计数、失败明细（expected/actual/requestId）、门禁、环境（Node/pnpm/端口/浏览器） |
+| `test-results/junit/smoke.xml` | JUnit，CI 可直接解析；失败带 `<failure>`，跳过带 `<skipped>` |
+| `test-results/logs/api.log`、`logs/web.log` | 子进程输出；API 用 `LOG_LEVEL=warn`，启动失败时看这里 |
+
+加一条用例：在 `scripts/smoke/cases.mjs` 的 `createCases()` 返回数组里加对象 `{ id, layer, name, tags, fn }`，断言用 `node:assert/strict`；不要改 `scripts/smoke.mjs`。夹具需要新数据时改 `scripts/smoke/fixtures.mjs` 的 `buildInventoryFixture()`，保持「相对今天」的日期写法。
+
+### 12.5 还没接上的部分
+
+- CI 只有 `apps/web` 构建；`pnpm smoke` 尚未进 `.github/workflows/ci.yml`。接的时候需要 runner 自带 Chrome（`ubuntu-latest` 有），并上传 `test-results/`。
+- `pnpm verify` / `scripts/verify.mjs`、SQLite 夹具、分片、覆盖率门禁仍按第 2～8 节待落地；在它们实现前，不要把 `verify` 写进任何门禁。
+
+## 12. 变更记录
 
 | 日期 | 版本 | 改了什么 | 为什么 |
 |---|---|---|---|
 | 2026-11-28 | v0.1 | 初稿：唯一入口 `pnpm verify`、四档位、退出码、工厂、mock 策略、隔离取舍、CI 产物、重试边界 | 代码落地前先把测试基建的契约固定下来，避免各层各写一套跑法 |
+| 2026-11-29 | v0.2 | 落地库存切片冒烟：根 `package.json`、`scripts/smoke.mjs`、`scripts/smoke/{harness,cases,fixtures}.mjs`；新增第 11 节；更新 0.2 状态 | 流水线验证任务需要一条真的能跑的接口+页面冒烟命令，先把最小闭环固定下来 |
 
 ## 快速开始
 
 | 步骤 | 命令 | 说明 |
 |---|---|---|
-| 安装依赖 | `corepack enable && pnpm install --frozen-lockfile` | 启用 Corepack 固定 pnpm 9，按 `pnpm-lock.yaml` 严格安装，不升级任何依赖。 |
-| 跑全量回归 | `pnpm verify --profile=full` | 走唯一入口，约 30 分钟内跑完单元/集成/契约/种子校验/迁移重放，产物落 `test-results/`。 |
-| 只跑单个用例 | `pnpm verify --profile=pr --grep "AC-21"` | 按用例名或 AC 标签过滤，仍走同一编排器；匹配 0 条退出码 5，不静默通过。 |
+| 跑库存切片冒烟（现在可用） | `pnpm smoke` | 接口 + 前端 `/inventory` 共 16 条；依赖已装时约 2～3 秒，产物落 `test-results/`。 |
+| 只跑接口 | `pnpm smoke --skip-ui` | 显式跳过浏览器用例，报告记 `skipped`。 |
+| 只跑单个用例 | `pnpm smoke --grep "SMOKE-API-003"` | 按 id/名称/标签过滤；匹配 0 条退出码 5，不静默通过。 |
+| 跑全量回归（尚未实现） | `pnpm verify --profile=full` | 第 2 节的落地契约；`scripts/verify.mjs` 就位前执行会失败。 |
 
-> 仓库当前只有文档，以上命令是第 2 节的落地契约；`package.json` 与 `scripts/verify.mjs` 就位后即可原样执行。
+> `pnpm smoke` 是当前唯一可执行的回归入口；`pnpm verify` 仍是设计契约，不要用它做门禁。

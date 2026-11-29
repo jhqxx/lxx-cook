@@ -1,6 +1,6 @@
 # 李笑笑厨房 · Web（v0.1）
 
-Vite + React + TypeScript 前端。第一批把主流程三页接到 Mock：今日菜单、冰箱库存、找菜推荐，并附带菜谱库与菜谱详情。
+Vite + React + TypeScript 前端。第一批把主流程三页接上接口（默认 Apifox Mock，可切本地后端）：今日菜单、冰箱库存、找菜推荐，并附带菜谱库与菜谱详情。
 
 ## 快速开始
 
@@ -39,6 +39,34 @@ VITE_API_BASE=https://m1.apifoxmock.com/m1/9099631-0-8976443
 - 未配置 `VITE_API_BASE` 时，`pnpm dev` 通过 Vite 同源代理 `/mock-api` 转发到默认 Mock。原因是 Mock 在浏览器请求下会重复返回 `Access-Control-Allow-Origin`，Chrome 会按 CORS 规范拒绝；代理只解决开发期 CORS，不改变业务基地址。
 - 显式配置 `VITE_API_BASE` 后，开发与构建都直连该地址；后端就绪时只替换这个变量。
 - `pnpm build` 的产物在未配置变量时使用默认 Mock 绝对地址；若直接用 `pnpm preview` 访问 Mock，仍可能触发上述 CORS 问题，联调以 `pnpm dev` 为准。
+
+## 切到本地后端（联调）
+
+后端代码在 `apps/api`，默认监听 `http://127.0.0.1:4000`，已对 `http://127.0.0.1:5173` 放开 CORS。前端不改业务代码，只换环境变量：
+
+```bash
+# 终端 1：起后端
+cd apps/api
+pnpm install
+pnpm dev                 # http://127.0.0.1:4000
+
+# 终端 2：起前端并指向本地后端
+cd apps/web
+VITE_API_BASE=http://127.0.0.1:4000 pnpm dev
+```
+
+当前后端只实现 3 个操作（`GET /health`、`GET /inventory`、`PATCH /inventory/{id}`），所以：
+
+| 页面 | 切本地后端后的状态 |
+|---|---|
+| `/inventory` | 可用，展示真实库存与临期状态 |
+| `/`、`/recommend`、`/recipes`、`/recipes/:id` | 后端返回 404，页面显示「请求的接口不存在，后端可能还没实现这个端点」；这是接口缺口，不是前端异常 |
+
+补充约定：
+
+- 后端路由没有 `/api/v1` 前缀，与 `contracts/openapi.yaml` 的 `paths` 一致，但与契约 description 和 `servers` 写的 `3000 + /api/v1` 不一致；在契约统一前，前端继续按无前缀路径调用。
+- `/health` 返回 `{ "ok": true }`，不是契约的 `HealthResponse`；前端目前不消费该端点。
+- 联调发现的不一致记录在任务 [LXXCOOK-8](https://app.hifox.com/jhqxx/task/LXXCOOK-8) 的评论里。
 
 ## 路由
 

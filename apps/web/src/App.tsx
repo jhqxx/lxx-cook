@@ -103,7 +103,7 @@ function AppLayout() {
       <footer className="site-footer">
         <div className="site-footer__inner">
           <p>
-            v0.1 · <span>数据来自 Mock</span> · 字段以 contracts/openapi.yaml
+            v0.1 · <span>数据来自接口</span> · 字段以 contracts/openapi.yaml
             为准
           </p>
           <p className="site-footer__meta">李笑笑厨房 · 内部预览</p>

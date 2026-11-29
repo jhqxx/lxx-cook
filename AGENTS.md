@@ -34,3 +34,19 @@ contracts/ 机器可读契约（openapi.yaml）
 ## 验收标准写法
 
 写成可数条件：操作 → 预期结果 → 判定方式。不要用「流畅」「友好」「合理」这类词。
+
+## 分支模型
+
+```
+main      发布线，只接受来自 test 的合并
+test      测试线，只接受来自 develop 的合并
+develop   开发线，所有开发改动都从这条分支出发
+```
+
+规则：
+
+- 开发任务从 develop 切分支（`hifox-agent/<agent>/<任务号>`），改完合回 develop，不直接提交到 test 或 main。
+- 测试任务从 test 切分支做验证和补测，结果合回 test。
+- 合并方向只有一条：develop -> test -> main。反向合并需要人工确认。
+- 文档改动同样走 develop，先落文档再谈代码。
+- main 目前只有一行 README，等 test 稳定后一次性合入，不要零散提交到 main。

@@ -1,12 +1,14 @@
 # lxx-cook 仓库约定
 
-这个仓库是「李笑笑厨房」项目的文档与契约仓，v0.1 阶段只有文档和接口契约，没有可运行代码。
+这个仓库是「李笑笑厨房」项目的文档、契约与代码仓。v0.1 只有文档和接口契约；v0.2 起前端代码在 `apps/web/`，后端代码在 `apps/api/`（落地后补目录说明）。
 
 ## 目录
 
 ```
 docs/      产品、架构、接口、UI、测试、运维文档（入口见 docs/README.md）
 contracts/ 机器可读契约（openapi.yaml）
+apps/web/  前端应用（Vite + React + TypeScript）
+docs/MOCK.md  联调用的云端 Mock 地址与切换方式
 ```
 
 ## 角色与边界
@@ -17,8 +19,8 @@ contracts/ 机器可读契约（openapi.yaml）
 |---|---|---|
 | 产品（诸小亮） | docs/PRD.md | 架构、接口、代码 |
 | 架构（诸小构） | docs/ARCHITECTURE.md | 源码、其它文档 |
-| DDD 后端（诸小域） | docs/API.md、contracts/openapi.yaml | 源码、PRD、架构 |
-| 前端（诸小页） | docs/UI-SPEC.md | 后端契约、源码 |
+| DDD 后端（诸小域） | docs/API.md、contracts/openapi.yaml、apps/api/** | 前端代码、PRD、架构 |
+| 前端（诸小页） | docs/UI-SPEC.md、apps/web/** | 后端契约、apps/api/** |
 | 测试-白盒（诸小白） | docs/TEST-STRATEGY.md | 实现、黑盒用例 |
 | 测试-黑盒（诸小黑） | docs/TEST-CASES.md | 实现、白盒策略 |
 | 测试开发（诸小工） | docs/TEST-INFRA.md | 业务实现 |
@@ -50,3 +52,9 @@ develop   开发线，所有开发改动都从这条分支出发
 - 合并方向只有一条：develop -> test -> main。反向合并需要人工确认。
 - 文档改动同样走 develop，先落文档再谈代码。
 - main 目前只有一行 README，等 test 稳定后一次性合入，不要零散提交到 main。
+
+## 前后端联调
+
+- 后端没实现之前，前端只按 `docs/MOCK.md` 里的云端 Mock 地址开发，不猜后端实现。
+- 字段名以 `contracts/openapi.yaml` 为准；Mock 返回的随机数据和契约不一致时，按契约写，把差异写成任务。
+- 后端就绪后，前端只需改一个环境变量（`VITE_API_BASE`）切到真实后端，不改业务代码。

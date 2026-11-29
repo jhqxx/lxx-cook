@@ -1,0 +1,79 @@
+{
+  "items": [
+    {
+      "id": "inv_tomato",
+      "ingredient": {
+        "id": "ing_tomato",
+        "name": "番茄",
+        "category": "vegetable"
+      },
+      "quantity": 6,
+      "unit": "个",
+      "location": "fridge",
+      "addedOn": "2026-11-26",
+      "expiresOn": "2026-11-30",
+      "note": "番茄炒蛋用",
+      "updatedAt": "2026-11-26T09:30:00+08:00"
+    },
+    {
+      "id": "inv_egg",
+      "ingredient": {
+        "id": "ing_egg",
+        "name": "鸡蛋",
+        "category": "meat_egg"
+      },
+      "quantity": 12,
+      "unit": "枚",
+      "location": "fridge",
+      "addedOn": "2026-11-20",
+      "expiresOn": "2026-12-10",
+      "note": "",
+      "updatedAt": "2026-11-20T08:15:00+08:00"
+    },
+    {
+      "id": "inv_milk",
+      "ingredient": {
+        "id": "ing_milk",
+        "name": "牛奶",
+        "category": "other"
+      },
+      "quantity": 1,
+      "unit": "盒",
+      "location": "fridge",
+      "addedOn": "2026-11-27",
+      "expiresOn": "2026-11-28",
+      "note": "早餐喝",
+      "updatedAt": "2026-11-27T19:40:00+08:00"
+    },
+    {
+      "id": "inv_rice",
+      "ingredient": {
+        "id": "ing_rice",
+        "name": "大米",
+        "category": "staple"
+      },
+      "quantity": 5,
+      "unit": "斤",
+      "location": "pantry",
+      "addedOn": "2026-11-10",
+      "expiresOn": null,
+      "note": "开封后密封",
+      "updatedAt": "2026-11-10T10:05:00+08:00"
+    },
+    {
+      "id": "inv_frozen_dumpling",
+      "ingredient": {
+        "id": "ing_dumpling",
+        "name": "速冻饺子",
+        "category": "staple"
+      },
+      "quantity": 1.5,
+      "unit": "袋",
+      "location": "freezer",
+      "addedOn": "2026-11-18",
+      "expiresOn": "2027-03-01",
+      "note": "",
+      "updatedAt": "2026-11-18T21:10:00+08:00"
+    }
+  ]
+}

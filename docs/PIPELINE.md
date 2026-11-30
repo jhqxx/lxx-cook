@@ -46,7 +46,7 @@ develop   集成线，所有开发分支从它切、合回它
 `develop` 和 `test` 已开启分支保护：
 
 - 不能直接 push，任何改动都要开 PR。
-- PR 必须通过 CI（`web build`、`api build + test`）才能合并。
+- PR 必须通过 CI（`web build`、`api build + test`、`smoke`）才能合并。冒烟跑 16 条用例，含真实浏览器渲染 `inventory` 页。
 - 分支必须与最新提交同步（strict）。
 - 不允许 force push，不允许删除分支。
 - 审批数为 0：谁开 PR 谁合并，但 CI 必须绿。
@@ -81,3 +81,4 @@ git fetch origin && git branch -r --list 'origin/hifox-agent/*'
 | 日期 | 任务 | 结论 |
 |---|---|---|
 | 2026-11-29 | LXXCOOK-8 库存读写最小闭环 | 五跳（后端→联调→用例→测试→合并）全绿，耗时 52 分钟，全部合入 develop |
+| 2026-11-30 | test 补齐 | 把 develop 整体合入 test，`pnpm smoke` 在 test 上 16/16 通过；冒烟已进 CI，三条分支都要求这个检查 |

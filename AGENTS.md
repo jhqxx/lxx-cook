@@ -46,18 +46,20 @@ docs/MOCK.md  联调用的云端 Mock 地址与切换方式
 ## 分支模型
 
 ```
-main      发布线，只接受来自 test 的合并
-test      测试线，只接受来自 develop 的合并
-develop   开发线，所有开发改动都从这条分支出发
+main      发布线，只接受来自 test 的合并，由人决定何时发
+test      测试线，只接受来自 develop 的整体合并；黑盒与端到端测试在这条线上跑
+develop   集成线，所有开发改动都从这条分支出发，合回这条分支
 ```
 
 规则：
 
-- 开发任务从 develop 切分支（`hifox-agent/<agent>/<任务号>`），改完合回 develop，不直接提交到 test 或 main。
-- 测试任务从 test 切分支做验证和补测，结果合回 test。
-- 合并方向只有一条：develop -> test -> main。反向合并需要人工确认。
-- 文档改动同样走 develop，先落文档再谈代码。
-- main 目前只有一行 README，等 test 稳定后一次性合入，不要零散提交到 main。
+- 开发任务从 develop 切分支（`hifox-agent/<拼音名>/<任务号>`），改完合回 develop，不直接提交到 test 或 main。
+- 一个切片的改动全部进了 develop、CI 绿了，才由合并角色（诸小合）把 develop 整体合到 test。一次合并代表一个候选版本。
+- 黑盒与端到端测试在 test 上跑；白盒单测和测试代码跟着 develop 走，随 develop 进 test 一起执行。
+- test 上发现问题，不在 test 上直接改：写成缺陷任务，回 develop 修，修完再合到 test 重测。
+- test 验收通过、人明确要求，才合到 main。反向合并（test→develop、main→test）需要人工确认。
+- 合并动作只由诸小合做，其它角色不许 push 到 develop/test/main。
+
 
 ## 前后端联调
 

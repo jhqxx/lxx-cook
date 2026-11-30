@@ -65,6 +65,45 @@ develop   集成线，所有开发改动都从这条分支出发，合回这条�
 - 合并动作只由诸小合做，其它角色不许 push 到 develop/test/main。
 
 
+## 测试怎么跑
+
+唯一可执行入口（applies to 现在所有代码）：
+
+```
+pnpm install --frozen-lockfile   # 首次，apps/web 与 apps/api 各跑一次
+pnpm smoke                        # 16 条用例：15 接口 + 1 真实浏览器渲染
+pnpm smoke --skip-ui               # 只跑接口，约 6 秒
+pnpm smoke --grep PATCH            # 只跑匹配用例
+```
+
+产物在 `test-results/summary.json` 与 `test-results/junit/smoke.xml`，已 gitignore，不提交。
+
+`docs/TEST-INFRA.md` 里写的 `pnpm verify` 等全量回归契约尚未实现；当前 `pnpm verify` 只是 `pnpm smoke` 的别名。
+
+## 测试任务怎么做
+
+测试角色被指派后：
+
+1. `hifox repo checkout --ref test`（验收跑在 test 上），从 test 切分支 `hifox-agent/<拼音>/<任务号>`
+2. 跑 `pnpm smoke`，把命令与输出原样贴进汇报
+3. 按 `docs/TEST-CASES.md` 逐条核对，未自动化的用例手工跑并记录
+4. 有问题不要改实现，建缺陷任务（见下）
+5. 结论写进 `docs/reports/TEST-<日期>.md`，随分支提交
+
+## 缺陷任务模板
+
+```
+标题：缺陷：<现象一句话>
+正文：
+- 复现：<步骤>
+- 预期：<可数条件>
+- 实际：<输出或截图路径>
+- 影响面：<页面/接口>
+- 建议处理人：<角色>（理由）
+```
+
+缺陷任务由测试角色建，不设处理人，等人工指派。
+
 ## 前后端联调
 
 - 后端没实现之前，前端只按 `docs/MOCK.md` 里的云端 Mock 地址开发，不猜后端实现。

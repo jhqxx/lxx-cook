@@ -8,6 +8,7 @@
   },
   "scripts": {
     "smoke": "node scripts/smoke.mjs",
-    "test": "node scripts/smoke.mjs"
+    "test": "node scripts/smoke.mjs",
+    "verify": "node scripts/smoke.mjs"
   }
 }

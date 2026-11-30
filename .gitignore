@@ -5,3 +5,6 @@ build/
 .env.*
 *.log
 .DS_Store
+
+# 冒烟产物（不提交）
+test-results/

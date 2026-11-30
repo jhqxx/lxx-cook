@@ -63,7 +63,9 @@ function buildUrl(path: string, query?: Record<string, QueryValue>): string {
 }
 
 function fallbackMessage(status: number): string {
-  if (status === 404) return '这条记录已经不在了'
+  // 契约内 404 会带 error.code（如 INVENTORY_ITEM_NOT_FOUND）与中文 message；
+  // 走到这里的 404 通常是没有契约错误体的未知路由，不能误报成「记录不在了」。
+  if (status === 404) return '请求的接口不存在，后端可能还没实现这个端点'
   if (status === 409) return '数据刚刚被改过，请刷新后再试'
   if (status === 422) return '提交的内容有一项不合法'
   if (status === 429) return '操作太频繁，请稍后再试'

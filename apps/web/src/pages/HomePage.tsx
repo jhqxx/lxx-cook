@@ -243,7 +243,7 @@ export function HomePage() {
           </div>
 
           <p className="page-footnote">
-            完成度由条目派生；Mock 数据只用于验证结构与交互。
+            完成度由条目派生，前端不复算。
           </p>
         </>
       ) : null}

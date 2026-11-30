@@ -1,0 +1,23 @@
+name: release guard
+
+on:
+  pull_request:
+    branches: [main]
+
+jobs:
+  guard:
+    name: release source guard
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: 来源必须是 test
+        run: |
+          git fetch origin test:refs/remotes/origin/test
+          if git merge-base --is-ancestor origin/test HEAD; then
+            echo "OK: 本 PR 包含 origin/test 的全部提交"
+          else
+            echo "拒绝: 这个 PR 没有包含 origin/test 的最新提交，main 只能接收来自 test 的内容"
+            exit 1
+          fi

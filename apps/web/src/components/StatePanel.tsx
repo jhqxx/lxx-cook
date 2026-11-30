@@ -47,7 +47,11 @@ function headingForError(error: ApiError): string {
   if (error.code === 'NETWORK_ERROR') return '连不上厨房服务'
   if (error.code === 'TIMEOUT') return '请求超时了'
   if (error.code === 'INVALID_RESPONSE') return '收到的数据不符合契约'
-  if (error.status === 404) return '这条记录已经不在了'
+  if (error.status === 404) {
+    return error.code === 'HTTP_404'
+      ? '接口不存在或尚未实现'
+      : '这条记录已经不在了'
+  }
   if (error.status >= 500) return '厨房服务开了个小差'
   return '页面没取到数据'
 }

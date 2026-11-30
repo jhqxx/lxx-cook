@@ -1,12 +1,12 @@
-# 李笑笑厨房 · 白盒测试策略（v0.1）
+# 李笑笑厨房 · 白盒测试策略（v0.2）
 
 | 项 | 内容 |
 |---|---|
 | 文档 | `docs/TEST-STRATEGY.md` |
-| 版本 | v0.1 |
-| 状态 | 待评审（当前无实现代码，命令与阈值含待定项） |
+| 版本 | v0.2 |
+| 状态 | 库存切片白盒单测已落地（第 12 节）；SQLite 全量分层仍是设计契约 |
 | 作者 | 诸小白（白盒测试） |
-| 日期 | 2026-11-28 |
+| 日期 | 2026-11-29 |
 | 依据 | `docs/PRD.md` v0.1、`docs/ARCHITECTURE.md` v0.1、`docs/TEST-CASES.md` v0.1 |
 | 范围 | 只写白盒：单元 / 集成 / 契约。E2E 与界面验收不在本文重复 |
 
@@ -620,8 +620,124 @@ pnpm test
 - [ ] 所有需代码才能确定的项都进入 `TBD-WB-*`，并给出默认建议。
 - [ ] 未修改 `docs/` 之外的任何文件；未改产品代码。
 
-## 12. 变更记录
+## 12. 库存切片白盒落地（v0.2）
+
+> 本节是执行报告，不是新策略。范围限定为当前已实现的库存切片：`GET /health`、`GET /inventory`、`PATCH /inventory/{id}`，以及它们背后的领域规则、JSON 仓储、DTO 与 HTTP 映射。扣减、推荐、菜单等 16 个尚未实现的 operation 不在本轮白盒范围内。
+
+### 12.1 结论
+
+- 新增 8 个测试文件、78 条用例：74 条通过，4 条以 `todo` 钉住已确认缺陷，0 失败；全套约 0.4 秒。
+- `src/**`（不含进程入口 `main.ts`）行覆盖率 **100%**，分支覆盖率 **97.26%**，函数覆盖率 **98.75%**；本轮之前单元层覆盖率为 **0%**（仓库没有任何 unit/integration 测试）。
+- 发现 4 个缺陷：1 个 S2（并发写入丢失更新）、1 个 S3（同秒版本不变化）、1 个 S3（404 未走统一错误信封）、1 个 S4（时间戳校验接受不存在的日历日期）。均只写缺陷单与回归钉，未改产品代码。
+- 未引入任何新依赖：用 Node 内置 `node:test` + 仓库已有 `tsx`，符合「不引入未说明的测试依赖」。
+
+### 12.2 入口与产物
+
+| 目的 | 命令（在 `apps/api` 下） | 说明 |
+|---|---|---|
+| 跑白盒 | `pnpm install && pnpm test` | 等价 `pnpm test:unit`；78 条，0 失败 |
+| 覆盖率 | `pnpm test:coverage` | Node 内置 V8 coverage，只统计 `src/**`，排除 `src/main.ts` |
+| 类型检查 | `pnpm test:typecheck` | `tsconfig.test.json`，`rootDir=.`、`noEmit`，不污染 `dist/` |
+
+新增文件：
+
+| 文件 | 职责 |
+|---|---|
+| `apps/api/test/support/fakes.ts` | 固定时钟、内存仓储、条目工厂（只替换端口，不 mock 被测逻辑） |
+| `apps/api/test/shanghai-time.test.ts` | 上海时区、日期格式、日期差、RFC3339、同刻比较 |
+| `apps/api/test/inventory-item.test.ts` | 数量/单位/备注/枚举守卫、临期派生、聚合不变量 |
+| `apps/api/test/list-inventory.test.ts` | 过滤、计数、四组排序、全序确定性、墓碑隐藏 |
+| `apps/api/test/patch-inventory.test.ts` | 部分更新、边界、逐字段校验、幂等重放、409、耗尽/恢复 |
+| `apps/api/test/inventory-dto.test.ts` | query/body 的类型、未知字段、枚举、limit、错误聚合 |
+| `apps/api/test/json-inventory-repository.test.ts` | 缺文件、损坏数据、重复 id、深拷贝、重启可读、并发落盘 |
+| `apps/api/test/http.test.ts` | 状态码、错误信封、requestId、CORS、415/400/404/409/500 |
+| `apps/api/test/known-defects.test.ts` | 4 条缺陷回归钉，`todo` 标记，修复后去掉标记即转普通回归 |
+| `apps/api/tsconfig.test.json` | 测试专用类型检查配置 |
+
+### 12.3 用例分布与覆盖点
+
+| 文件 | 用例数 | 主要分支/边界 |
+|---|---:|---|
+| `shanghai-time.test.ts` | 7 | UTC 15:59/16:00 跨日、跨年、午夜 00 点、闰日、非法日期、跨月跨年天数、`Z`/`+08:00`/毫秒 |
+| `inventory-item.test.ts` | 10 | `0/0.5/9999/9999.5/0.25/NaN`、单位 5/6 码点、备注 50/51、临期 `-1/0/3/4/null`、13 条不变量逐条与聚合 |
+| `list-inventory.test.ts` | 10 | 四组排序、组内 `addedOn` 倒序、同日 id 兜底、`q` 去空格与大小写、空白 q、过滤叠加、limit、空库/全墓碑 |
+| `patch-inventory.test.ts` | 17 | 6 个可编辑字段、`expiresOn:null`、今天/等于 `addedOn`、0/9999、14 类校验、错误聚合、同内容重放、不同偏移同刻、耗尽/恢复、注入时钟 |
+| `inventory-dto.test.ts` | 9 | 空/非对象 query、未知/重复参数、q 20/21 码点、limit `0/1/200/201/1.5/abc`、7 类 body 类型错误 |
+| `json-inventory-repository.test.ts` | 9 | ENOENT 建空文件、非法 JSON、缺 items、坏条目、重复 id、`expiresOn<addedOn`、不变量拒绝、深拷贝、10 并发 save、非 ENOENT 透传 |
+| `http.test.ts` | 12 | 200 形状、400 fields、404/409、`requestId` 与响应头一致、非法 JSON/空体/数组/`null`、415、OPTIONS、500 不泄漏、CORS、默认时钟 |
+| `known-defects.test.ts` | 4 | DEF-01～DEF-04，全部 `todo` |
+
+### 12.4 覆盖率
+
+统计口径：`--test-coverage-include='src/**' --test-coverage-exclude='src/main.ts'`。本轮之前的基线是 0%（无单元测试；`pnpm smoke` 是黑盒冒烟，不产生 `src` 覆盖率）。
+
+| 文件 | 行 | 分支 | 函数 |
+|---|---:|---:|---:|
+| `application/inventory/list-inventory.ts` | 100% | 100% | 100% |
+| `application/inventory/patch-inventory.ts` | 100% | 100% | 100% |
+| `domain/inventory/inventory-item.ts` | 100% | 100% | 100% |
+| `domain/shared/domain-error.ts` | 100% | 100% | 100% |
+| `domain/shared/shanghai-time.ts` | 100% | 72.73% | 100% |
+| `infrastructure/persistence/json-inventory-repository.ts` | 100% | 97.62% | 93.33% |
+| `interface/http/inventory-dto.ts` | 100% | 100% | 100% |
+| `interface/http/routes/health.ts` | 100% | 100% | 100% |
+| `interface/http/routes/inventory.ts` | 100% | 100% | 100% |
+| `interface/http/server.ts` | 100% | 92.31% | 100% |
+| **合计** | **100%** | **97.26%** | **98.75%** |
+
+未覆盖分支及原因（均为防御/兼容代码，不是业务规则漏测）：
+
+1. `shanghai-time.ts` 6 个分支：`parts.year ?? '0000'` 等空值兜底。`Intl.DateTimeFormat.formatToParts` 对合法 `Date` 一定返回这些字段，只有 mock Intl 才能触发；不为凑覆盖率造这种测试。
+2. `json-inventory-repository.ts` 1 个分支：`Array.isArray(parsed)` 允许数据文件顶层直接是数组。文件契约是 `{items:[...]}`，该兼容路径没有文档依据，本次未写用例；建议删除，或在 README 明确为兼容旧格式。
+3. `server.ts` 1 个分支：`errorBody` 的 `details` 可选参数为假。现有 8 个调用点都传了 `details`，是死分支；保留与否由开发决定。
+4. `json-inventory-repository.ts` 函数覆盖 93.33%：V8 把 `tsx` 的 `keepNames` 包装算成匿名函数；真正的写入闭包已由 13 次 `save` / 15 次 `persist` 执行覆盖，不是业务函数漏测。
+
+### 12.5 缺陷清单
+
+缺陷单正文按 7.2 的字段组织；回归钉在 `apps/api/test/known-defects.test.ts`，当前以 `todo` 存在，套件保持绿色。
+
+| 编号 | 等级 | 标题 | 期望 | 实际 | 影响/建议 |
+|---|---|---|---|---|---|
+| DEF-01 | S2 | 并发 PATCH 丢失更新 | 基于同一版本、内容不同的两个写入，一个 200、一个 409 `STALE_WRITE` | 两个都 200，后提交静默覆盖先提交 | 双击/双标签页/重试会丢一次修改。建议在应用层把 `findById→save` 串行化，或给仓储端口加原子 compare-and-swap |
+| DEF-02 | S3 | `updatedAt` 秒级精度导致乐观锁失效 | 同秒内第二次修改后版本串变化，旧 `expectedUpdatedAt` 返回 409 | 版本串仍相同，旧版本被接受 | 与 DEF-01 叠加时无法判断“读后是否被改”。建议毫秒精度或独立单调版本号/ETag |
+| DEF-03 | S3 | 未实现路由 404 未走统一错误信封 | `{error:{code,message,requestId}}`，与响应头 `X-Request-Id` 一致 | Fastify 默认 `{message,error,statusCode}`，无 `error.code` | 客户端只能按状态码分支；联调阶段（04:14Z 评论）已记录同一差异。建议补 `setNotFoundHandler` |
+| DEF-04 | S4 | `expectedUpdatedAt` 接受不存在的日历日期 | `2026-02-30`、`2026-04-31`、`24:00:00` 返回 400 `VALIDATION_FAILED`（`details.fields[].rule=format`） | 校验通过；`2026-02-30` 被 `Date.parse` 进位成 3 月 2 日，最终返回 409 | 不会写坏数据，只会把“格式错”误报成“版本过期”。建议对日期部分复用 `isDateOnly`，并限制小时 00–23 |
+
+复现最少步骤：
+
+```bash
+cd apps/api && pnpm test
+# DEF-01/02/03/04 在输出中以 todo 出现；去掉对应 todo 标记后即可看到断言差异
+pnpm test:coverage
+```
+
+### 12.6 不是缺陷、但需要定稿的差异
+
+| 项 | 现状 | 处理建议 |
+|---|---|---|
+| `GET /health` | 返回 `{ok:true}`；契约 `HealthResponse` 是 `{status,db,schemaVersion,seedVersion}` | 任务描述明确要求 `{ok:true}`，本轮按实现断言；契约需要一次定稿，测试不自行改契约 |
+| 路径前缀与端口 | 契约写 `/api/v1`、`127.0.0.1:3000`；实现无前缀、4000 | 与联调结论一致，等三方定稿；本轮按实现与任务描述测 |
+| `q` 匹配别名 | 契约写“名称或别名”；当前数据模型没有别名 | 切片内不可观测，未记为缺陷；补别名数据后加用例 |
+| `filteredCount` | 本轮按“`limit` 之后返回的结果数”断言（与 `smoke` 一致） | 契约“当前结果数”有歧义；若产品要的是 `limit` 前条数，需要改实现与两套测试 |
+| 数据文件顶层数组 | 仓储接受 `[...]` 与 `{items:[...]}` 两种 | 契约只写后者；建议删除兼容分支或在 README 说明 |
+
+### 12.7 仍未覆盖
+
+- `src/main.ts`：进程入口，真实监听 4000；单元层不导入，交给冒烟/启动脚本。
+- 其余 16 个 operation（食材、菜谱、推荐、菜单、扣减）、`POST/DELETE /inventory`、鉴权、SQLite、契约 drift：本切片刻意未实现，未写成缺陷。
+- `pnpm test` 尚未接进 `.github/workflows/ci.yml`；接入时直接跑 `pnpm --dir apps/api test:coverage` 并上传覆盖率文本即可，无新依赖。
+- 未设置覆盖率阈值门禁：首轮基线已建立，建议 CI 稳定后再按第 8 节开启行 95%/分支 90% 的棘轮，不在本轮擅自加门。
+
+### 12.8 下一位需要注意
+
+1. 加用例只改 `apps/api/test/**`；不要为了测试改 `src/**`、契约或种子。测试里的时间全部走注入时钟，别用 `new Date()` 直接断言。
+2. 修缺陷时先删 `known-defects.test.ts` 对应 `todo`，确认用例转绿；不要改断言来迁就实现。
+3. 覆盖率基线是行 100%/分支 97.26%；新增业务分支若拉低，先补用例再提交。
+4. `test/` 通过 `tsconfig.test.json` 做类型检查，`tsconfig.json` 的 `rootDir: src` 未动，`pnpm build` 不会把测试打进 `dist/`。
+
+## 13. 变更记录
 
 | 日期 | 版本 | 改了什么 | 为什么 |
 |---|---|---|---|
 | 2026-11-28 | v0.1 | 初稿：白盒三层策略、模块×层矩阵、运行脚本建议、夹具原则、S1–S4 缺陷分级与回归矩阵、覆盖率门禁、AC 追溯、13 项待定 | PRD/架构/黑盒用例已就绪，需要在编码前固定白盒测试口径 |
+| 2026-11-29 | v0.2 | 第 12 节落地库存切片白盒：8 个文件 78 条用例、`pnpm test`/`test:coverage`/`test:typecheck`、行 100%/分支 97.26%、DEF-01～04 缺陷单与回归钉 | 后端与冒烟已落地，需要用单元/集成证据补上“规则算得对、错误映射不漂移” |

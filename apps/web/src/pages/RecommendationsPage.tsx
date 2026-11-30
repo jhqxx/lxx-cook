@@ -349,7 +349,7 @@ export function RecommendationsPage() {
           )}
 
           <p className="page-footnote">
-            推荐顺序由服务端一次确定；Mock 数据只用于验证结构与交互。
+            推荐顺序由服务端一次确定，前端不重排。
           </p>
         </>
       ) : null}

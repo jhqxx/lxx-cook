@@ -51,7 +51,11 @@ develop   集成线，所有开发分支从它切、合回它
 - 不允许 force push，不允许删除分支。
 - 审批数为 0：谁开 PR 谁合并，但 CI 必须绿。
 
-`main` 暂未加保护，发布时由人确认后合并。
+`main` 同样保护，额外多一道来源守卫：
+
+- 必须通过 `web build`、`api build + test`、`release source guard` 三个检查。
+- `release source guard` 会核对这个 PR 是否包含 `origin/test` 的全部提交；不包含直接失败，保证 main 只接收 test 上验收过的内容。
+- 发版：人确认后指派诸小合开 test → main 的 PR，CI 全绿再合并，合并后打 tag。
 
 ## 四、交接为什么靠人
 

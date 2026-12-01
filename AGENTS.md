@@ -80,35 +80,15 @@ pnpm smoke --grep PATCH            # 只跑匹配用例
 
 `docs/TEST-INFRA.md` 里写的 `pnpm verify` 等全量回归契约尚未实现；当前 `pnpm verify` 只是 `pnpm smoke` 的别名。
 
-### 用例与报告在 Apifox
-
-接口用例、场景用例、测试套件与测试报告都在 Apifox（项目 `lxx-cook`，project id `9099631`），仓库只放跑法和结论摘要。
-
-```
-# 跑套件（11 条单接口用例 + 1 个库存读写闭环场景）并把报告上传到 Apifox
-apifox test-suite run 45365 --project 9099631 --environment 50783918 \
-  --reporters cli,json,junit --out-dir test-results/apifox --out-file result.json --upload-report
-
-# 看历史报告
-apifox test-report list --project 9099631
-apifox test-report get <REPORT_ID> --project 9099631
-```
-
-- 环境 `本机 API（127.0.0.1:4000）` id `50783918`；后端没起时先 `pnpm --dir apps/api dev`。
-- 套件只覆盖已实现接口（GET /health、GET /inventory、PATCH /inventory/{id}）；契约里其余 16 个 operation 实现后要补用例，补完把 id 加进套件。
-- 报告以 Apifox 云端为准（运行结果页可分享链接）；仓库 `docs/reports/TEST-<日期>.md` 只写结论、数字和链接。
-
 ## 测试任务怎么做
 
 测试角色被指派后：
 
 1. `hifox repo checkout --ref test`（验收跑在 test 上），从 test 切分支 `hifox-agent/<拼音>/<任务号>`
-2. 起后端：`pnpm --dir apps/api dev`（端口 4000，只绑 127.0.0.1）
-3. 跑 Apifox 套件：`apifox test-suite run 45365 --project 9099631 --environment 50783918 --reporters cli,json,junit --out-dir test-results/apifox --out-file result.json --upload-report`，把输出里的报告链接贴进汇报
-4. 跑 `pnpm smoke` 做交叉验证，命令与输出原样贴进汇报
-5. 按 `docs/TEST-CASES.md` 逐条核对，未自动化的用例手工跑并记录
-6. 有问题不要改实现，建缺陷任务（见下），并在 report 里附 Apifox 报告链接
-7. 结论写进 `docs/reports/TEST-<日期>.md`（数字 + Apifox 链接），随分支提交
+2. 跑 `pnpm smoke`，把命令与输出原样贴进汇报
+3. 按 `docs/TEST-CASES.md` 逐条核对，未自动化的用例手工跑并记录
+4. 有问题不要改实现，建缺陷任务（见下）
+5. 结论写进 `docs/reports/TEST-<日期>.md`，随分支提交
 
 ## 缺陷任务模板
 

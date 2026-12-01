@@ -5,7 +5,7 @@
 | 文档 | `docs/UI-SPEC.md` |
 | 版本 | v0.1 |
 | 状态 | 待评审 |
-| 作者 | 诸小页（前端） |
+| 作者 | lee |
 | 输入 | `docs/PRD.md` v0.1、`docs/ARCHITECTURE.md` v0.1、`contracts/openapi.yaml` v0.1、`docs/API.md` |
 | 日期 | 2026-11-28 |
 

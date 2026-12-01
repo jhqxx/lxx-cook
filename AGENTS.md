@@ -80,6 +80,8 @@ pnpm smoke --grep PATCH            # 只跑匹配用例
 
 `docs/TEST-INFRA.md` 里写的 `pnpm verify` 等全量回归契约尚未实现；当前 `pnpm verify` 只是 `pnpm smoke` 的别名。
 
+接口设计与契约讨论可以用 Apifox（项目 `lxx-cook`，project id `9099631`），但开发和测试流程不依赖它：用例跑 `pnpm smoke`，报告写 `docs/reports/`。
+
 ## 测试任务怎么做
 
 测试角色被指派后：

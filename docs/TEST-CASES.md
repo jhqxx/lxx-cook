@@ -9,27 +9,6 @@
 | 作者 | 诸小黑（黑盒测试） |
 | 日期 | 2026-11-28 |
 
-## 0.1 已自动化的部分在 Apifox
-
-可执行用例与测试报告不在本文件，在 Apifox（项目 `lxx-cook` / project id `9099631`）：
-
-| 资产 | 位置 | 内容 |
-|---|---|---|
-| 单接口用例 | Apifox → 自动化测试 → 单接口用例（李笑笑厨房 API / 库存与菜单） | 11 条：/health 正向、/inventory 列表与 q / location / 多位置 / expiryStatus / limit 过滤、非法 location、PATCH 404 / IMMUTABLE_FIELD / 负数校验 |
-| 场景用例 | 目录「库存与菜单」 | 1 个「库存数量读改写闭环」：GET → PATCH 到 7 → GET 校验 → PATCH 还原到 6，8 条断言 |
-| 测试套件 | id `45365`「lxx-cook 冒烟回归（库存切片）」 | 11 用例 + 1 场景，环境 `50783918`（127.0.0.1:4000） |
-| 测试报告 | Apifox → 自动化测试 → 测试报告 | 每次 `--upload-report` 运行生成，首个报告 id `27795943` |
-
-跑法：
-
-```
-pnpm --dir apps/api dev          # 另开终端，端口 4000
-apifox test-suite run 45365 --project 9099631 --environment 50783918 \
-  --reporters cli,json,junit --out-dir test-results/apifox --out-file result.json --upload-report
-```
-
-本文件仍然是需求侧的用例清单：77 条覆盖冰箱库存、推荐、菜单、跨模块与端到端。Apifox 里只有后端已实现的 3 个 operation（GET /health、GET /inventory、PATCH /inventory/{id}），其余 16 个 operation 实现后要把对应用例补进 Apifox，并把 id 加进套件 `45365`。
-
 ## 0. 使用说明
 
 - 本文件只描述「从需求出发可观察的行为」，不绑定接口、数据库、页面结构或任何实现方式。

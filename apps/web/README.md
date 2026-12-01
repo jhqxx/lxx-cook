@@ -66,7 +66,7 @@ VITE_API_BASE=http://127.0.0.1:4000 pnpm dev
 
 - 后端路由没有 `/api/v1` 前缀，与 `contracts/openapi.yaml` 的 `paths` 一致，但与契约 description 和 `servers` 写的 `3000 + /api/v1` 不一致；在契约统一前，前端继续按无前缀路径调用。
 - `/health` 返回 `{ "ok": true }`，不是契约的 `HealthResponse`；前端目前不消费该端点。
-- 联调发现的不一致记录在任务 [LXXCOOK-8](https://app.hifox.com/jhqxx/task/LXXCOOK-8) 的评论里。
+- 联调发现的接口不一致见 `docs/reports/` 下的记录。
 
 ## 路由
 
@@ -91,7 +91,7 @@ VITE_API_BASE=http://127.0.0.1:4000 pnpm dev
 
 - 字段名、枚举、必填、长度与日期格式以 [`contracts/openapi.yaml`](../../contracts/openapi.yaml) 为准。
 - 收到响应后先经过 `src/api/normalize.ts` 归一化：补齐固定四餐、日期只取日期段、未知枚举回退中性值、菜单子项继承父餐次；不新增契约字段。
-- Mock 的随机数据与契约存在多处冲突，已登记在 [LXXCOOK-8X](https://app.hifox.com/jhqxx/task/LXXCOOK-8X)，包括 CORS 重复头、菜单四餐不固定、`expiresOn` 非日期、`total` 与列表条数不一致、推荐计数矛盾等。Mock 数据只用于验证结构与交互，不作为验收数据。
+- Mock 的随机数据与契约存在多处冲突：CORS 重复头、菜单四餐不固定、`expiresOn` 非日期、`total` 与列表条数不一致、推荐计数矛盾。Mock 数据只用于验证结构与交互，不作为验收数据；差异以 `contracts/openapi.yaml` 为准。
 
 ## 设计 token
 

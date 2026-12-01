@@ -5,7 +5,7 @@
 | 文档 | `docs/RUNBOOK.md` |
 | 版本 | v0.1 |
 | 状态 | 待评审 |
-| 作者 | 诸小运（运维） |
+| 作者 | lee |
 | 依据 | `docs/PRD.md` v0.1、`docs/ARCHITECTURE.md` v0.1（ADR-001、第 8.4/8.5/9 节） |
 | 日期 | 2026-11-28 |
 
@@ -606,7 +606,7 @@ sudo systemctl start lxx-cook
 
 ```text
 时间：2026-11-28 20:10 +08:00
-操作人：诸小运
+操作人：lee
 动作：升级 / 回滚
 版本：OLD_REV -> NEW_REF
 是否含迁移：是 / 否

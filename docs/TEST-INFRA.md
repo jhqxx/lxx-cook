@@ -5,7 +5,7 @@
 | 文档 | `docs/TEST-INFRA.md` |
 | 版本 | v0.2 |
 | 状态 | 库存切片冒烟已落地（`pnpm smoke`，见第 11 节）；SQLite 全量回归仍是设计契约 |
-| 作者 | 诸小工（测试基建） |
+| 作者 | lee |
 | 日期 | 2026-11-28 |
 | 依据 | `docs/ARCHITECTURE.md` v0.1、`docs/TEST-STRATEGY.md` v0.1、`docs/TEST-CASES.md` v0.1、`docs/RUNBOOK.md` v0.1 |
 | 范围 | 一键回归入口、夹具与数据工厂、外部依赖替身、数据隔离、CI 执行与产物、重试边界 |

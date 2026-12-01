@@ -5,7 +5,7 @@
 | 文档 | `docs/TEST-STRATEGY.md` |
 | 版本 | v0.2 |
 | 状态 | 库存切片白盒单测已落地（第 12 节）；SQLite 全量分层仍是设计契约 |
-| 作者 | 诸小白（白盒测试） |
+| 作者 | lee |
 | 日期 | 2026-11-29 |
 | 依据 | `docs/PRD.md` v0.1、`docs/ARCHITECTURE.md` v0.1、`docs/TEST-CASES.md` v0.1 |
 | 范围 | 只写白盒：单元 / 集成 / 契约。E2E 与界面验收不在本文重复 |

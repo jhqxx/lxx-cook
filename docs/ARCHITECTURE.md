@@ -5,7 +5,7 @@
 | 文档 | `docs/ARCHITECTURE.md` |
 | 版本 | v0.1 |
 | 状态 | 待评审 |
-| 作者 | 诸小构（架构） |
+| 作者 | lee |
 | 输入 | `docs/PRD.md` v0.1、`README.md`、任务 `LXXCOOK-1X` |
 | 日期 | 2026-11-28 |
 
